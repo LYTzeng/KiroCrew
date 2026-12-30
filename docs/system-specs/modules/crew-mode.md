@@ -6177,7 +6177,14 @@ parts:
   `WorkerKitUnreadable`, so the
   worker is refused, naming it. A host that applies none of the three
   (`mate_spec_policy.applies_spec_policy`, KAS only) refuses a file
-  that sets any (`resolve_worker_spec(refuse_spec_policy=True)`). Every other
+  that sets any (`resolve_worker_spec(refuse_spec_policy=True)`), judged on what
+  the file adds to the worker base (`mate_spec_policy.unheld_policy`): a hook
+  the file repeats from the base, on an event Crew fires on that host, reaches
+  the worker without the file, so it refuses nothing. A repeated hook the host
+  never fires (`preToolUse` on claude), permission rule or tool setting still
+  refuses, as it would go unenforced. The harness choice
+  (`mate_worker.kas_only_worker_detail`) and an Add abilities save judge alike;
+  an unread base judges the whole file. Every other
   field (`tools` for built-ins, `model`) is ignored; a file whose `model` is not
   empty or `auto` logs one warning per Bot and value
   (`crewmate_harness.note_unread_file_model`), naming the Bot's Model and Worker
@@ -7491,9 +7498,13 @@ unscoped built-in allow, whose tool name lands in the worker's list; a `deny` or
 (`_plan_revision`, binding the file and the result shown) or answers `stale_revision`. Each approval row an apply writes is recorded as granted again (see *A revoked approval stays revoked*); when the worker base cannot be read at that moment, a `permissions` allow re-grants nothing, since the preview leaves out the ones the base already grants. The template's
 `excludedTools` join the file's, and its `hooks`, `permissions` and
 `toolsSettings` are layered into the file (`mate_worker_kit._carry_policy`), less
-every hook, rule and tool setting the worker base already holds
-(`mate_spec_policy.without_held`: Crew's own and the user's hooks reach the
-worker through its base), and
+what the worker base holds where the Bot's backend runs it
+(`mate_spec_policy.unheld_policy`: Crew's own and the user's hooks reach the
+worker through its base). A repeated base `allow` rule is left out of the copy
+whatever the backend (`mate_spec_policy.without_held_allows`): unapplied, it
+leaves the tool to ask. Off KAS a repeated base check, `deny` or `ask` rule or
+tool setting that backend does not run is kept and judged, so the add is
+refused, or a Bot that follows the Settings harness moves to KAS. They are
 listed as `hooks` / `permissions` / `toolsSettings` preview rows, one per hook,
 rule or tool entry; they run on the Bot's worker only. Before either gate, a
 grant-only `toolsSettings` key the Bot's worker already grants is left out of

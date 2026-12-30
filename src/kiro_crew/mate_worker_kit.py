@@ -717,16 +717,20 @@ def _carry_policy(member: str, new_spec: dict[str, Any], source: dict[str, Any])
         backend_refusal,
         layer_policy,
         policy_of,
-        without_held,
+        unheld_policy,
+        without_held_allows,
     )
     from kiro_crew.mate_worker import merge_worker_spec, worker_additions
 
     base = _worker_base_or_none()
-    carried = policy_of(source)
-    if base is not None:
-        # What the worker base already holds (Crew's own hooks, the user's) reaches
-        # the worker without the file: only what the template adds is carried.
-        carried = without_held(carried, base)
+    # What the worker base already holds (Crew's own hooks, the user's) reaches
+    # the worker without the file, but only where its backend runs it: a check
+    # repeated from the base that this backend never fires is carried, to refuse.
+    # A repeated allow rule restricts nothing, so it is left out on any backend.
+    if not policy_of(source):
+        return
+    runs_on = _crewmate_backend(member, {})
+    carried = without_held_allows(unheld_policy(source, base, runs_on), base)
     if not carried:
         return
     try:
@@ -735,7 +739,9 @@ def _carry_policy(member: str, new_spec: dict[str, Any], source: dict[str, Any])
         raise WorkerKitError(
             "template_restrictions_uncarried", detail=", ".join(exc.fields)
         ) from exc
-    held = policy_of(new_spec)
+    # Judged on the backend the worker runs while the file adds nothing it runs;
+    # a Bot that follows the Settings harness then moves to KAS, which applies it.
+    held = unheld_policy(new_spec, base, runs_on)
     if backend_refusal(held, _crewmate_backend(member, held)):
         raise WorkerKitError("template_policy_backend_unsupported", detail=", ".join(sorted(held)))
     if base is not None:
@@ -917,8 +923,8 @@ def _worker_base_or_none() -> dict[str, Any] | None:
         from kiro_crew.mate_config_migration import _worker_base
 
         return _worker_base()
-    except Exception:  # noqa: BLE001 - a preview then lists the plain kit difference
-        logger.warning("worker base unreadable; previewing the plain kit", exc_info=True)
+    except Exception:  # noqa: BLE001 - the caller then judges the file without the base
+        logger.warning("worker base unreadable; judging the Bot's file alone", exc_info=True)
         return None
 
 
