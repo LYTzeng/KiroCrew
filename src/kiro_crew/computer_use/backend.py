@@ -485,6 +485,18 @@ class ComputerUseBackend(abc.ABC):
         x, y = point
         return ERR_NO_CONTROL_AT_POINT.format(app=app.bundle_id or app.name, x=int(x), y=int(y))
 
+    def under_sky_click(
+        self, app: AppRef, point: "tuple[float, float]"
+    ) -> "tuple[AppRef, ...] | None":
+        """The other apps' windows over *point*, where an ``auto`` click may go on to ``sky_click``.
+
+        Asked only of a backend that :attr:`posts_points`, when no control was found there.
+        ``None``, the default, is no ``sky_click`` here, an *app* that does not say that neither a
+        control nor a password field is there, or windows that cannot be read: the click keeps the
+        ``auto`` route. Must never raise.
+        """
+        return None
+
     def window_bounds(self, app: AppRef) -> "tuple[float, float, float, float] | None":
         """*app*'s window rect ``(x, y, w, h)`` in top-left screen coordinates, or ``None``.
 

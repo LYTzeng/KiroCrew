@@ -2425,11 +2425,12 @@ is called, so a gesture refused after the lane wait may already have drawn it.
 | `app_post` | `CGEventCreateMouseEvent` + `CGEventPostToPid` | **no** (verified live: the prototype's cursor position was identical before and after) | all | `x`+`y` inside the target window, an app not built with Tk, VCL or Quartz GDK |
 | `sky_click` | private SkyLight recipe (see below) | **no** | **left only** | `x`+`y` inside the target window, a resolved window id, an app not built with Tk, VCL or Quartz GDK |
 | `global` | `CGWarpMouseCursorPosition` + `CGEventPost(kCGHIDEventTap)` | **YES** | all | `x`+`y`, and the model must NAME the method |
-| `auto` (default) | resolves to `accessibility` when an index was given or a control that can be pressed is at the point, else `app_post` | no | all | none |
+| `auto` (default) | resolves to `accessibility` when an index was given or a control that can be pressed is at the point; for a single left click on macOS where nothing is to press, to `sky_click`; else to `app_post` | no | all | none |
 
 An ok left `app_post` click of one or two clicks on an app not known to be in front says
 that some apps ignore it there and names `sky_click` (`macos_driver_texts._POSTED_BEHIND`).
-A single left `auto` click that found no control to press says so, whichever app is in front, and
+A single left `auto` click that went on to `sky_click` says so (`_SECOND_STEP`). One that was posted
+because no single control was found says that, whichever app is in front, and
 names `sky_click` too (`_POSTED_NO_CONTROL`). An app that did not answer in time gets the same words, so
 they say nothing of the last state. Where a control is that appeared, moved or changed since
 the last state it says that, and to read the window again, in place of a way that would press what the
@@ -2454,10 +2455,25 @@ drift check, the disabled refusal and `policy.check_input_target` ask what they 
   itself says what the click means. So does a secure field. A group is no control, also when its page
   takes clicks on it: that can be the root of the whole page, and a press of it would do nothing and
   still read as done.
-- **A miss is posted, not refused** (`ComputerUseBackend.posts_points`): no control there, one the
-  snapshot does not have, or several that look alike. A canvas or a game has no control and may
-  still take the event. A disabled control refuses, also one the snapshot does not have, and so does
-  a missing or expired state, as on Windows.
+- **Where nothing is to press, the click goes on to `sky_click`**
+  ([decision](../../decisions/2026-12-31-the-default-click-may-use-sky-click-as-its-second-step.md)),
+  as on a canvas, in a text field or on a list row. The app was asked and it answered: the climb
+  ended at a role that is neither a control nor content, and no password field is there, live or in
+  the last state (`point_hit_macos.nothing_at`, `point_click._secure_at`). A part of a page that
+  takes clicks is no control either. It stays a posted event where macOS has no `sky_click`, for a
+  hidden or minimized window, and when a window of Kiro Crew is over the point
+  (`policy.is_ours`, asked of each window the window list has above the target there,
+  `ComputerUseBackend.under_sky_click`) or that cannot be known. Without Screen Recording the list
+  has no titles, so such a window is asked for its own (`other_space_macos.title_of`). The recipe can
+  wait for another call, so all of this is decided again right before it is sent
+  (`point_click.held_to`), and Stop is looked at last: when a control or a window of Kiro Crew is
+  there by then, nothing is sent (`ERR_POINT_CHANGED`). A yes to a card that named a control is for that control only, so it never
+  goes on to this step; the yes to one that named none does.
+- **Every other miss is posted, not refused** (`ComputerUseBackend.posts_points`): a password field,
+  another window of the app on top, a window that is not where the last state has it
+  (`point_click.WindowNotThere`), an app that did not answer in time, a climb that was cut, a
+  control the snapshot does not have, or several that look alike. A disabled control refuses, also
+  one the snapshot does not have, and so does a missing or expired state, as on Windows.
 - **A double click is posted as before**: a press is one click, and the event can carry two. Other
   buttons and a named method are as before. Under Approve for me one that asked nobody is held to
   what is at the point all the same ("What a press commits").
@@ -2471,11 +2487,12 @@ Pinned by `test_computer_use_point_click.py` and `test_computer_use_point_click_
 and a scroll by point, still go to the app as events. The card that asks for such a click names the
 control by the same lookup, and its yes is for that control (see "The control a card names").
 
-**`auto` never resolves to `global` or to `sky_click`.** That is an invariant with
+**`auto` never resolves to `global`.** That is an invariant with
 tests, not a preference: an implicit resolution onto the pointer-warping path would
-let a model take the operator's mouse without ever naming the method, and an implicit
-resolution onto the private path would put undocumented ABI on the default route of a
-click, which has public ones. The keyboard verbs have no method to name and do use the
+let a model take the operator's mouse without ever naming the method. The private path is only
+the second step of an `auto` click, on macOS, where nothing is to press at the point: a click
+posted there is one that many apps ignore. `policy.resolve_click_method` resolves to neither. The
+keyboard verbs have no method to name and do use the
 private module by default, for a native app that is not in front
 ([typing there](#the-ctypes-layer-four-findings-from-running-real-code)).
 
@@ -2564,12 +2581,11 @@ press for a click, two for a double click, and the button acted once. TextEdit p
 - it **fails closed with a readable refusal.** `available()` reports which symbols
   are missing, and every entry point refuses in prose naming `app_post`. A future
   macOS that drops one of them costs the model one clear refusal, never a
-  crash and never a mis-delivered click. Only `SLEventPostToPid` has a substitute, below;
-- the click is reachable **only by name.** `auto` never resolves onto it, exactly as with
-  `global`. **The keyboard verbs are the exception to the rule that a model which did not
-  ask for the private path never gets one.** They borrow a key window without being named,
-  because their arguments are frozen and hold no method, every public route damages the
-  text, and a second try comes after the damage. What contains it: this one module, records
+  crash and never a mis-delivered click. Only `SLEventPostToPid` has a substitute, above;
+- a click gets here **by name, or as the second step of `auto`** where nothing is to press at
+  the point, and the result says so. **The keyboard verbs get here without being named too.**
+  They borrow a key window, because their arguments are frozen and hold no method, every public
+  route damages the text, and a second try comes after the damage. What contains it: this one module, records
   to the target process alone, given back inside the call, an audit record for each borrow,
   and the public post where a symbol is missing. Without the `key_window` call in
   `type_text_macos.aimed` the verbs are back on the public route alone;
@@ -10829,7 +10845,7 @@ and tells the person as any job's does. The job's `timeout_secs` ends the run as
 - **Step 5b, the click behind.** A desktop session's single or double left `global`
   click on an app whose `AXFrontmost` is not a known `True` is refused with
   `REFUSAL_CLICK_BEHIND` (`REFUSAL_CLICK_UNSURE` when the app does not say) until the ask
-  has tried a single or double left `sky_click` on that window
+  has tried a single or double left `sky_click` on that window, named or the second step of `auto`
   (`RunState.sky_clicked`, by `window_key`; a Resume keeps it, every ask starts empty).
   Tried means that the driver answered, with a refusal too: where `sky_click` is
   unavailable or the app's toolkit takes none, `global` is what is left. A call stopped
@@ -13869,9 +13885,9 @@ Pinned by `test_desktop_agent_drawing_items.py`, `test_desktop_agent_drawing_chi
 | `computer_use/what_changed.py` | What an action changed in the window it acted on, platform-free: the comparison of the walk after it with the state the model was last shown (`Watch`), the bounded wait for a change, the words for the Effect line, and the answer to a key that confirms an item of a menu that has closed (`menu_closed`). |
 | `computer_use/effect.py` | The Effect line's one owner, platform-free: the closed values and reasons, the downgrade rule (`resolve`), the line, the write-did-not-apply refusal and the bounded reread |
 | `computer_use/windows_driver.py` | `WindowsBackend`: observation + all seven input verbs — the UIA pattern ladder, pointer confinement, verified focus, and the closed `perform_action` vocabulary |
-| `computer_use/point_click.py` | A coordinate `auto` click resolved to the indexed control the backend's live hit test finds on top at the point, platform-free: the cached snapshot, the moved-window check, `PointHit`, the containment check, the match by role, title and frame, each refusal, the `accessibility` request with `resolved_from` set, and the result naming the control and the point (`named`) |
+| `computer_use/point_click.py` | A coordinate `auto` click resolved to the indexed control the backend's live hit test finds on top at the point, platform-free: the cached snapshot, the moved-window check, `PointHit`, the containment check, the match by role, title and frame, each refusal, the `accessibility` request with `resolved_from` set, the `sky_click` one where nothing is to press, and the result naming the control and the point (`named`) |
 | `computer_use/point_click_windows.py` | The Windows half of that: `POINT_CLICK_ROLES` and the rung (a single click on a list or tree item selects it) |
-| `computer_use/point_hit_macos.py` | The macOS half: `POINT_CLICK_ROLES`, the app's own hit test, the bounded climb through `CONTENT_ROLES`, the `PointHit` in the snapshot's terms, and the same-element check at the press |
+| `computer_use/point_hit_macos.py` | The macOS half: `POINT_CLICK_ROLES`, the app's own hit test, the bounded climb through `CONTENT_ROLES`, the `PointHit` in the snapshot's terms, whether the app says that nothing is there (`nothing_at`), and the same-element check at the press |
 | `computer_use/point_hit_windows.py` | The Windows hit test behind it: `ElementFromPointBuildCache`, the bounded climb up the control view with `STOP_ROLES`, the `PointHit` in the snapshot's terms, and the `CompareElements` check at the press |
 | `computer_use/scroll_windows.py` | A Windows scroll through the nearest scroller on the addressed element's path: the per-axis pick, one `LargeIncrement` or `LargeDecrement` per whole page asked for, the result naming what scrolled, the pages sent, and its position before and after, and the Effect fact that position read gives |
 | `computer_use/windows_foreground.py` | The Windows read the take report needs: the root of the foreground window (`GetForegroundWindow`, `GetAncestor` with `GA_ROOT`), `None` when unreadable and read fresh on each call; see [When the target comes to the front](#when-the-target-comes-to-the-front) |
@@ -13937,7 +13953,7 @@ Pinned by `test_desktop_agent_drawing_items.py`, `test_desktop_agent_drawing_chi
 | `computer_use/apps_macos.py` | Window-list app enumeration + pid resolution (never `pgrep`), an app-modal dialog listed first for its app (`is_modal_panel`) and told apart by window id (`is_modal_dialog`), the one frontmost probe (`is_frontmost`, the app's `AXFrontmost`), and `bundle_of`, the `.app` a pid runs from, read fresh. Bundle `Info.plist` reads honour `security.is_sensitive_path`, so a bundle planted under a protected directory resolves to "identity unknown" rather than being opened. Re-exports the point guard below, and stays its import path |
 | `computer_use/macos_keyboard_layout.py` | The current macOS keyboard layout as a `LayoutTable` (`current_table()`, read through Carbon's Text Input Sources and `UCKeyTranslate` under one lock, cached per input source id), and the key a character goes on: `parse_key()` for `press_key`, `shortcut_key()` for a menu item's character; `secure_entry()`, whether secure keyboard entry is on, for the drawing rule; fails closed with `ComputerUseError` |
 | `computer_use/menu_bar_macos.py` | The one reader of a macOS app's `AXMenuBar`: which menu item a Cmd chord reaches (`find_menu_item`, `item_chord`, skipping the Apple menu and bounded in items, depth and time), whether a browser or an Electron app keeps the key route (`keeps_key_route`), which item a background native app's chord is the shortcut of (`background_item`), which ones are never sent there (`leaves`), and the refusal (`refusal`) `macos_driver.press_key` asks before a Cmd chord is sent |
-| `computer_use/point_guard_macos.py` | The real-pointer confinement verdict for `global` (`point_verdict`): one window-list snapshot per gesture without the agent cursor's own window (`on_screen_windows`), read again with the button state once accessibility has answered, the walk with its look past the identified Dock and Notification Center backing windows and its award to the target window, never to the window-sharing indicator (`sharing_indicator_ids`, which `apps_macos.list_apps` also reads), the accessibility hit test that must agree, and the held-button and display-corner refusals; for `app_post`, whether another window of the app covers a point above the target (`window_above_target`); and, before a later press of a `global` click, whether the window on top there is another app's (`no_other_app_at`) |
+| `computer_use/point_guard_macos.py` | The real-pointer confinement verdict for `global` (`point_verdict`): one window-list snapshot per gesture without the agent cursor's own window (`on_screen_windows`), read again with the button state once accessibility has answered, the walk with its look past the identified Dock and Notification Center backing windows and its award to the target window, never to the window-sharing indicator (`sharing_indicator_ids`, which `apps_macos.list_apps` also reads), the accessibility hit test that must agree, and the held-button and display-corner refusals; for `app_post`, whether another window of the app covers a point above the target (`window_above_target`); the other apps' windows over a point (`windows_over`); and, before a later press of a `global` click, whether the window on top there is another app's (`no_other_app_at`) |
 | `computer_use/chromium_page_macos.py` | Makes a page in a Chromium browser or an Electron app take a press: the switch to the complete accessibility mode before the first one, and whether a live element lists it |
 | `computer_use/snapshot_macos.py` | Iterative AX walk, `AXManualAccessibility` and Chromium `AXEnhancedUserInterface` retries, secure detection |
 | `computer_use/capture_macos.py` | In-process capture between two reads of its window + ImageIO encode (`capture_window_frame`, in memory) + `0o700` persistence + ring trim |

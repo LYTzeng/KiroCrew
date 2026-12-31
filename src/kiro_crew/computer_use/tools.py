@@ -830,13 +830,10 @@ def _dispatch(
         # the events posted inside it: the person's own clicks while the call checks
         # its target or refreshes the window stay theirs.
         moving = request is not None and request.moves_pointer
-        around: AbstractContextManager[None] = nullcontext()
-        if moving:
-            around = desktop_agent.own_input()
-        elif skyable and target is not None and request is not None:
-            if request.method == CLICK_METHOD_SKY_CLICK:
-                around = desktop_agent.sky_clicking(target.window_key, run)
-        with around:
+        skying: AbstractContextManager[None] = nullcontext()
+        if skyable and target is not None:
+            skying = desktop_agent.sky_clicking(target.window_key, run)
+        with desktop_agent.own_input() if moving else nullcontext():
             return _run(
                 tool_name,
                 clean,
@@ -856,6 +853,7 @@ def _dispatch(
                 held=lambda: (
                     desktop_agent.admitted_refusal(tool_name, caller, run) if desktop else None
                 ),
+                skying=skying,
             )
     except ReadAgain as exc:
         # A drift found before anything acted: refused, and the window read again.
@@ -908,6 +906,7 @@ def _run(
     judged_in: "Snapshot | None" = None,
     asked: "card_control.NamedControl | None" = None,
     held: "Callable[[], str | None]" = lambda: None,
+    skying: "AbstractContextManager[None]" = nullcontext(),
 ) -> str:
     """Execute an authorized tool. Never reached before the gate has said yes.
 
@@ -915,6 +914,7 @@ def _run(
     *judged_in* is the reading that a click or a drag which asked nobody was judged in.
     *asked*: what the card of a click or a drag at a point was about, when a person was asked.
     *held* asks step 1c again, for a driver about to reach the app.
+    *skying* is held around a ``sky_click``, named or the second step of ``auto``.
     """
     if tool_name == TOOL_END_TURN:
         # Scoped to the calling session: a model ending ITS turn must not drop
@@ -1101,10 +1101,18 @@ def _run(
         # verifies the matched element, and before the budget read below, which drops an
         # expired snapshot unreported.
         why = card_control.CONTROL_GONE
+        ours = functools.partial(policy.is_ours, bot_name=cfg.bot_name)
+        look = functools.partial(
+            point_click.resolve,
+            svc,
+            target,
+            request,
+            session_key=session_key,
+            snap=judged_in,
+            ours=ours,
+        )
         try:
-            picked = point_click.resolve(
-                svc, target, request, session_key=session_key, snap=judged_in
-            )
+            picked = look()
         except (point_click.NoControlThere, point_click.DisabledThere) as miss:
             if asked is None or asked.at is None:
                 raise
@@ -1126,6 +1134,16 @@ def _run(
                         why = card_control.MADE_ANEW
                     raise ReadAgain(why.format(app=target.name), budget=budget)
                 request = replace(request, for_it_alone=True)
+        if picked is not None and request.method == CLICK_METHOD_SKY_CLICK:
+            same_reading = functools.partial(_require_reading, svc, target, session_key=session_key)
+
+            def still() -> "tuple[ElementRec | None, ClickRequest] | None":
+                now = look()
+                if asked is not None:
+                    same_reading(asked, clean)
+                return now
+
+            held = point_click.held_to(still, picked, target, held)
     elif asked is not None and isinstance(request, DragRequest):
         _require_reading(svc, target, asked, clean, session_key=session_key)
     if request is not None:
@@ -1184,9 +1202,11 @@ def _run(
             app_label=target.label,
         ),
     )
+    sky = isinstance(request, ClickRequest) and request.method == CLICK_METHOD_SKY_CLICK
     with served_call.serving(served), svc.drift_refusal(target, rec, session_key=session_key):
         try:
-            detail = perform(tool_name, clean, svc, target, rec, text, request)
+            with skying if sky else nullcontext():
+                detail = perform(tool_name, clean, svc, target, rec, text, request)
         except ComputerUseError as exc:
             refused = svc.refused_take(target, front, exc)
             _audit_focus_take(tool_name, refused, target, session_key=session_key, agent=agent)
