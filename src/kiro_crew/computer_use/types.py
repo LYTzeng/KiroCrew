@@ -1578,7 +1578,12 @@ class ClickRequest:
     #: A control is at the point of this coordinate ``auto`` click, but not as the session's last
     #: state has it, so it is sent as an event and the result says to read the window again.
     another_there: bool = False
-    #: Only this control was judged, and nobody was asked, so no other one is pressed in its place.
+    #: That control itself (``point_click.PointHit.itself``), for a yes that is for it alone, and
+    #: its ``PointHit.text``.
+    resolved_to: "int | tuple[int, ...] | None" = None
+    resolved_text: str = ""
+    #: Only this control was judged, or allowed by a person, so no other one is pressed in its
+    #: place.
     for_it_alone: bool = False
 
     @property

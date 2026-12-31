@@ -456,7 +456,7 @@ class TestANonLeftButtonIsNotSilentlyALeftClick:
         monkeypatch.setattr(
             ffi,
             "post_mouse_click",
-            lambda x, y, button, count: sent.append((x, y, button, count)),
+            lambda x, y, button, count, settle: sent.append((x, y, button, count, settle)),
         )
         monkeypatch.setattr(ffi, "dpi_awareness_scope", _null_scope)
         result = driver.click(
@@ -465,7 +465,7 @@ class TestANonLeftButtonIsNotSilentlyALeftClick:
             ClickRequest(method=CLICK_METHOD_GLOBAL, point=(10.0, 20.0), button="right"),
         )
         assert result.ok is True
-        assert sent and sent[0][2] == "right"
+        assert sent == [(10.0, 20.0, "right", 1, 0.0)]
 
 
 class TestPointerConfinement:
