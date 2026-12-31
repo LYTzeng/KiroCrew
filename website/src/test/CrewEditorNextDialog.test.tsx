@@ -222,7 +222,7 @@ beforeEach(() => {
   mockApi.memoryPreferences.mockResolvedValue({ content: '' })
   mockApi.memoryProjects.mockResolvedValue({ content: '' })
   mockApi.members.mockResolvedValue({ members: [{ name: 'oncall', slug: 'oncall-x1' }] })
-  mockApi.memberSoul.mockResolvedValue({ soul: '', voice: false, max_chars: 4000 })
+  mockApi.memberSoul.mockResolvedValue({ soul: '', enabled: null, enabled_default: false, default_soul: 'DEFAULT FOCUS', max_chars: 4000 })
   mockApi.saveMemberSoul.mockResolvedValue({ ok: true })
   // Reset, not clear: clearAllMocks keeps a queued ...Once refusal, so a test that
   // stops before its preview or Save consumes it would hand it to the next test.
@@ -1793,21 +1793,21 @@ describe('CrewEditorNextDialog — save, chat hand-off, and sharing collisions',
 })
 
 describe('CrewEditorNextDialog — Soul', () => {
-  it("reads the Bot's own Soul by its roster slug and saves text and voice", async () => {
-    mockApi.memberSoul.mockResolvedValue({ soul: 'Calm and dry.', voice: false, max_chars: 4000 })
+  it("reads the Bot's own Soul by its roster slug and saves its text and default switch", async () => {
+    mockApi.memberSoul.mockResolvedValue({ soul: 'Calm and dry.', enabled: false, enabled_default: false, default_soul: 'DEFAULT FOCUS', max_chars: 4000 })
     const dialog = await openNew()
     fireEvent.click(within(dialog).getByTestId('next-rail-soul'))
     const text = await within(dialog).findByTestId('next-soul-text')
     await waitFor(() => expect(text).toHaveValue('Calm and dry.'))
     expect(mockApi.memberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall')
-    const voice = within(dialog).getByRole('switch', { name: i18nT('crewEditorNext.soul_voice_label') })
-    expect(voice).toHaveAttribute('aria-checked', 'false')
-    fireEvent.change(text, { target: { value: 'Warm and playful.' } })
-    fireEvent.click(voice)
+    const enabled = within(dialog).getByRole('switch', { name: i18nT('crewEditorNext.soul_enabled_label') })
+    expect(enabled).toHaveAttribute('aria-checked', 'false')
+    fireEvent.change(text, { target: { value: 'Prefers the simple fix.' } })
+    fireEvent.click(enabled)
     // An unsaved Soul draft blocks leaving the section, like a memory draft.
     expect(within(dialog).getByTestId('next-rail-general')).toBeDisabled()
     fireEvent.click(within(dialog).getByTestId('next-soul-save'))
-    await waitFor(() => expect(mockApi.saveMemberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall', 'Warm and playful.', true))
+    await waitFor(() => expect(mockApi.saveMemberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall', 'Prefers the simple fix.', true))
   })
 
   it('counts an emoji as one code point at the Soul limit', async () => {
@@ -1822,15 +1822,56 @@ describe('CrewEditorNextDialog — Soul', () => {
     expect(within(dialog).getByTestId('next-soul-save')).toBeDisabled()
   })
 
-  it('starts a Bot with no Soul yet with its voice switch on', async () => {
+  it('starts a Bot with no Soul yet with the Focus switch off, hides the default until it is on, and has no reply-style switch', async () => {
+    const dialog = await openNew()
+    fireEvent.click(within(dialog).getByTestId('next-rail-soul'))
+    const text = await within(dialog).findByTestId('next-soul-text')
+    await waitFor(() => expect(text).not.toBeDisabled())
+    expect(text).toHaveValue('')
+    expect(within(dialog).queryByTestId('next-soul-default-text')).toBeNull()
+    expect(within(dialog).getAllByRole('switch')).toHaveLength(1)
+    const enabled = within(dialog).getByRole('switch', { name: i18nT('crewEditorNext.soul_enabled_label') })
+    expect(enabled).toHaveAttribute('aria-checked', 'false')
+    // With no text, turning the switch on is a save of its own.
+    fireEvent.click(enabled)
+    expect(within(dialog).getByTestId('next-soul-default-text')).toHaveTextContent('DEFAULT FOCUS')
+    fireEvent.click(within(dialog).getByTestId('next-soul-save'))
+    await waitFor(() => expect(mockApi.saveMemberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall', '', true))
+  })
+
+  it('shows the default Focus only while the switch is on and the text is empty', async () => {
+    const dialog = await openNew()
+    fireEvent.click(within(dialog).getByTestId('next-rail-soul'))
+    const text = await within(dialog).findByTestId('next-soul-text')
+    await waitFor(() => expect(text).not.toBeDisabled())
+    fireEvent.click(within(dialog).getByRole('switch', { name: i18nT('crewEditorNext.soul_enabled_label') }))
+    expect(within(dialog).getByTestId('next-soul-default-text')).toHaveTextContent('DEFAULT FOCUS')
+    fireEvent.change(text, { target: { value: 'Own values.' } })
+    expect(within(dialog).queryByTestId('next-soul-default-text')).toBeNull()
+  })
+
+  it('keeps a switch never set as unset when only the text is saved', async () => {
     const dialog = await openNew()
     fireEvent.click(within(dialog).getByTestId('next-rail-soul'))
     const text = await within(dialog).findByTestId('next-soul-text')
     await waitFor(() => expect(text).not.toBeDisabled())
     fireEvent.change(text, { target: { value: 'Brief.' } })
-    const voice = within(dialog).getByRole('switch', { name: i18nT('crewEditorNext.soul_voice_label') })
-    expect(voice).toHaveAttribute('aria-checked', 'true')
+    // Text with the switch off says the Bot does not use it.
+    expect(within(dialog).getByText(i18nT('crewEditorNext.soul_enabled_off_hint'))).toBeInTheDocument()
     fireEvent.click(within(dialog).getByTestId('next-soul-save'))
-    await waitFor(() => expect(mockApi.saveMemberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall', 'Brief.', true))
+    await waitFor(() => expect(mockApi.saveMemberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall', 'Brief.', null))
+  })
+
+  it('shows an unset switch as the shipped default and stores an explicit off', async () => {
+    mockApi.memberSoul.mockResolvedValue({ soul: '', enabled: null, enabled_default: true, default_soul: 'DEFAULT FOCUS', max_chars: 4000 })
+    const dialog = await openNew()
+    fireEvent.click(within(dialog).getByTestId('next-rail-soul'))
+    const text = await within(dialog).findByTestId('next-soul-text')
+    await waitFor(() => expect(text).not.toBeDisabled())
+    const useFocus = within(dialog).getByRole('switch', { name: i18nT('crewEditorNext.soul_enabled_label') })
+    expect(useFocus).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(useFocus)
+    fireEvent.click(within(dialog).getByTestId('next-soul-save'))
+    await waitFor(() => expect(mockApi.saveMemberSoul).toHaveBeenCalledWith('oncall-x1', 'oncall', '', false))
   })
 })
