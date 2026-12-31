@@ -104,6 +104,7 @@ from kiro_crew.dashboard.slot_buffers import (  # noqa: F401
     serialize_deferred_notes,
     union_deferred_notes,
 )
+from kiro_crew.dashboard.chat_utils import own_linked_session_key  # noqa: F401
 from kiro_crew.dashboard.slot_queue_repository import (  # noqa: F401
     queue_persist_signature,
     sanitize_restored_queue,
@@ -898,6 +899,7 @@ from kiro_crew.dashboard.slot_persistence.metadata_values import (  # noqa: E402
     first_row_time,
     fork_direction,
     fork_point_text,
+    read_session_birth,
 )
 from kiro_crew.dashboard.slot_persistence.restore_inputs import (  # noqa: E402,F401
     RestoreReads,

@@ -61,6 +61,10 @@ DENY_CAUSE_DESKTOP_RUN_ENDED = "desktop_run_ended"
 #: (``dashboard.background_tasks.wake_asks_nobody``, ``slack.wake_turns``). Kept here as the two above are.
 DENY_CAUSE_BOT_WAKE_NO_ASKER = "bot_wake_no_asker"
 
+#: A card in a background session a cron job opened, declined unasked: no person can
+#: see such a session (``dashboard.background_slots``). Kept here as the ones above are.
+DENY_CAUSE_BACKGROUND_NO_ASKER = "background_no_asker"
+
 #: A call whose approval card is still open: the turn went on without the answer
 #: (``dashboard.deferred_approvals``). Kept here as the three above are.
 DENY_CAUSE_APPROVAL_DEFERRED = "approval_deferred"
@@ -126,6 +130,13 @@ _DENY_CAUSE_TEXT: dict[str, tuple[str, str]] = {
         "turn: every call here that needs an approval is declined. Report what you "
         "know of the job, name the step that needs an approval, and stop; a new "
         "message in the chat runs that step under its normal approval.",
+    ),
+    DENY_CAUSE_BACKGROUND_NO_ASKER: (
+        "was auto-declined because it needed an approval in a background session a "
+        "scheduled job opened, which no person can see, so no approval was asked for",
+        "nobody judged the action and nobody refused it. Do not reissue it in this "
+        "turn: every call here that needs an approval is declined. Finish what you can "
+        "without it, name the step that needs an approval in your reply, and stop.",
     ),
     DENY_CAUSE_INVALID_NAME: (
         "was refused because its tool name failed validation",

@@ -132,9 +132,13 @@ async def _on_elicitation_request(turn: _ChatTurn, event) -> None:
     # own text.
     identity = turn._seen_tool_identity.get(event.tool_call_id or "")
     # Imported here: this body runs on the chat runner module's globals.
+    from kiro_crew.dashboard import background_slots
     from kiro_crew.dashboard import background_tasks as _bg_tasks
     from kiro_crew.dashboard.chat_utils import HOST_DECLINE_CAUSE_META_KEY
-    from kiro_crew.deny_notice import DENY_CAUSE_BOT_WAKE_NO_ASKER
+    from kiro_crew.deny_notice import (
+        DENY_CAUSE_BACKGROUND_NO_ASKER,
+        DENY_CAUSE_BOT_WAKE_NO_ASKER,
+    )
 
     answered_by = elicitation_answered_by(
         turn.state, turn.slot, turn, event.elicitation, event.tool_call_id or ""
@@ -142,10 +146,13 @@ async def _on_elicitation_request(turn: _ChatTurn, event) -> None:
     if answered_by:
         await _accept_by_grant(turn, event, answered_by)
         return
-    if _bg_tasks.wake_asks_nobody(turn, turn.slot):
+    background = background_slots.is_background(turn.slot)
+    if background or _bg_tasks.wake_asks_nobody(turn, turn.slot):
         # A job's wake turn in a Bot's chat asks nobody, as its permission cards do:
-        # no card, no grant, and the server hears that no person was asked.
-        _audit_runner_decline(turn.session_key, turn.slot, event, DENY_CAUSE_BOT_WAKE_NO_ASKER)
+        # no card, no grant, and the server hears that no person was asked. So does a
+        # background session a cron opened, which no person can see.
+        cause = DENY_CAUSE_BACKGROUND_NO_ASKER if background else DENY_CAUSE_BOT_WAKE_NO_ASKER
+        _audit_runner_decline(turn.session_key, turn.slot, event, cause)
         try:
             await turn.client.answer_elicitation(
                 event.request_id, ELICITATION_DECLINE, None, person=False
@@ -153,11 +160,12 @@ async def _on_elicitation_request(turn: _ChatTurn, event) -> None:
         finally:
             turn.slot.append(
                 "error",
-                _bg_tasks.WAKE_DECLINE_NOTICE,
+                background_slots.DECLINE_NOTICE if background else _bg_tasks.WAKE_DECLINE_NOTICE,
                 "msg msg-err",
-                meta={HOST_DECLINE_CAUSE_META_KEY: DENY_CAUSE_BOT_WAKE_NO_ASKER},
+                meta={HOST_DECLINE_CAUSE_META_KEY: cause},
             )
-            await _bg_tasks.tell_linked_thread(turn.state, turn.slot, turn.session_key)
+            if not background:
+                await _bg_tasks.tell_linked_thread(turn.state, turn.slot, turn.session_key)
         return
     await _put_elicitation(
         turn.state, turn.slot, turn.session_key, turn.client, event, identity, tell_thread=True
