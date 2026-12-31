@@ -1298,6 +1298,27 @@ typed watch on one pull request are two rows. Each watch row is judged before ev
 request by the ceiling of the tool that armed it (`mcp_owned_watch.owned_watch_permitted`,
 `tool`); a row saved without one is `monitor_watch`'s.
 
+Both kinds of watch row are seen and changed where an old-engine watch is: the popover, the
+Automations page, `monitor_inspect`, `monitor_update`, `monitor_stop`, `autonudge_stop`,
+`/api/autonudge/*` and `/api/monitors/*` read them through `AutoNudgeService`'s bridge for
+them (`autonudge_service/event_bridge.py`), and each change is a step of
+`events/watch_controls.py` stored by the row's own writer. A typed row's stop is kept as
+`user_stop` (or `agent_stop`) and told as no expiry; Restart arms the same row again through
+`_monitor_watch_events` with the interval it was armed with, then puts an edited interval
+back (an edit keeps the row's id and digest, `armed_arguments`). A gated row's Pause sets
+`paused` on the row (`pr_watch_gated.PAUSED`, not the policy's `paused` health): it reads and
+sends nothing until Resume, and its runtime budget does not end it while paused, but the paused
+time counts, as a paused loop's clock runs (a Resume with `fresh_run` re-anchors a budget already
+spent, as `mutations.update` does). Resume ticks at the next page against the kept reading, so a
+change or an ending that came while paused is told once then. Run now sends one wake at once, without
+the gate. A watch beside the chat's own or schedule loop does not take its place: that loop
+is the one a slot read and the stop and update tools answer for, and their answer names the
+watch. Only the readers above ask for watches on MCP events (`event_bridge.slot_or_watch`,
+`with_watches`; `get_by_slot(events=True)`, `list_all(events=True)`); every other reader of
+the service (a chat's close, `/goal`, the conductor's patrol, an app's own loops, retention,
+compaction, metrics) leaves them out, as before they could be seen, and a close never deletes
+one.
+
 `monitor_watch` takes an opt-in `wake_on_terminal` argument (default `false`,
 stored on `MonitorState`, restart-durable — a legacy record without it reads
 `False`). The ordinary flow stops a watch at `review_ready` (a `SUCCESS`), which
