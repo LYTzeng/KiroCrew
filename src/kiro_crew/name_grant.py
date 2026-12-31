@@ -140,6 +140,7 @@ from typing import Any, Callable
 
 from kiro_crew import platform_compat, sandbox_plan
 from kiro_crew.env import augmented_path
+from kiro_crew.env_own_kirocrew import own_entry_target
 from kiro_crew.github_runner import agent_writable_roots
 from kiro_crew.name_grant_lookup import (  # noqa: F401
     _ASSIGN_NAME_RE,
@@ -923,6 +924,16 @@ def _text_refusal(name: str, as_interpreter: bool = False) -> Refusal | None:
     return None
 
 
+def _runs(path: str) -> str:
+    """The real path of the file *path* runs.
+
+    Where the crew home's POSIX ``kirocrew`` is a forwarder script rather than
+    a link (:func:`~kiro_crew.env_own_kirocrew.replace_link_with_forwarder`),
+    ``realpath`` alone would judge the forwarder, not the launcher it execs.
+    """
+    return os.path.realpath(own_entry_target(path) or path)
+
+
 def _program_refusal(
     name: str, witness: bool = False, depth: int = 0, as_interpreter: bool = False
 ) -> Refusal | None:
@@ -943,7 +954,7 @@ def _program_refusal(
     path_form = _model_sep_in(name) or (windows and ":" in name)
     if path_form:
         try:
-            real = os.path.realpath(name)
+            real = _runs(name)
         except (OSError, ValueError):
             return Refusal(UNINSPECTABLE, f"{name} could not be resolved")
         roots = _agent_writable_roots()
@@ -1007,7 +1018,7 @@ def _program_refusal(
             "builtin this check cannot identify or vouch for",
         )
     try:
-        real = os.path.realpath(found)
+        real = _runs(found)
     except (OSError, ValueError):
         return Refusal(UNINSPECTABLE, f"{name} could not be resolved")
     # `is_project_local` reads the location the name was FOUND in, never the
