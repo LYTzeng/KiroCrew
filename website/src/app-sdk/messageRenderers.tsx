@@ -52,7 +52,7 @@ import SectionMarkerRow, { SectionMarkerGate } from '../pages/chat/SectionMarker
 import { replyShowsFooter, replyTurnStats } from '../pages/chat/replyFooter'
 import { toolRailColor } from '../utils/toolRailColor'
 import SkillLoadCard, { isSkillLoadRow } from '../pages/chat/SkillLoadCard'
-import { ErrorCard } from '../pages/chat/ErrorCard'
+import { ErrorCard } from '../pages/chat/lazyErrorCard'
 import { decisionStripFieldOf } from '../pages/chat/decisionRecord'
 import { agentNoToolsAgent, resolveGatewayNotice } from '../pages/chat/gatewayNotice'
 import AgentNoToolsNotice from '../pages/chat/AgentNoToolsNotice'
