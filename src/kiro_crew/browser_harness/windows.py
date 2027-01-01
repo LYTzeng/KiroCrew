@@ -54,29 +54,47 @@ OWNER_PREFIX = "kc-"
 _OWNER_HASH_CHARS = 20
 
 #: The default ``browser.windows.max_open`` falls back on when the setting cannot be read.
-DEFAULT_MAX_OPEN = 4
+DEFAULT_MAX_OPEN = 12
+#: How many windows are let in also while memory is short, where the cap is the number above.
+SHORT_MAX_OPEN = 4
 #: How often an op past the cap looks again for a window that can make room.
 ROOM_LOOK_S = 2.0
 #: What an op answers when its own chat's earlier op holds the window past the wait.
 BUSY_TEXT = "an earlier browser step of this chat is still running in its window"
 
 
-def full_text(n: int, *, on_screen: bool) -> str:
-    """What an op that got no window answers, with *n* open. It names no other chat, since
-    the model of the one that asked reads it."""
-    text = f"{n} chat windows are open, the most that browser.windows.max_open allows"
+def full_text(n: int, *, short: bool, on_screen: bool) -> str:
+    """What an op that got no window answers, with *n* open: for the cap, or for *short*
+    memory. It names no other chat, since the model of the one that asked reads it."""
+    text = f"{n} chat windows are open"
+    if short:
+        text += " and this computer is short of memory, so no other one is added"
+    else:
+        text += ", the most that browser.windows.max_open allows"
     if on_screen:
         text += (
             f". All {n} are on the user's own screen and are in use, had a step in the last 15 "
             "minutes or may hold something that was not sent yet, so none was closed. Tell the "
-            "user: closing one of them, or its chat, frees a place at once"
+            "user: "
         )
     else:
         text += (
             f". All {n} are in use or may hold something that was not sent yet, so none was "
-            "closed. Tell the user: sending it can free a place, and closing one of those "
-            "chats does"
+            "closed. Tell the user: "
         )
+    if on_screen:
+        # While memory is short another one comes for a window the person closed, not for a chat.
+        which = "one of them there" if short else "one of them, or its chat,"
+        text += f"closing {which} frees a place at once"
+    else:
+        text += "sending it can free a place, and closing one of those chats does"
+        if short:
+            text += (
+                " once memory is no longer short, or at once when fewer than "
+                f"{SHORT_MAX_OPEN} windows are left"
+            )
+    if short and n < DEFAULT_MAX_OPEN:
+        return text + ". Memory that other programs give back helps too"
     from kiro_crew.config.sections_browser import WINDOWS_MAX_OPEN_CAP
 
     if n >= WINDOWS_MAX_OPEN_CAP:

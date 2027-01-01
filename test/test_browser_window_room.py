@@ -74,8 +74,8 @@ def relay(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Relay]:
     hub_mod.reset_live_hub()
     relay = _Relay()
 
-    async def _close(key: str, *, unless: Any, keep_context: bool) -> bool:
-        assert keep_context is not relay.headless
+    async def _close(key: str, *, unless: Any, keep_others: bool) -> bool:
+        assert keep_others is not relay.headless
         if await unless():
             return False
         windows.closed(key)
@@ -114,13 +114,32 @@ async def test_the_longest_unused_window_gives_its_place_at_once(relay: _Relay) 
     assert windows.open_keys(relay) == ["a", "c", "new"]
 
 
-@pytest.mark.parametrize("on_screen", [False, True])
-async def test_a_tab_the_person_opened_themselves_outlives_the_chats_window(
-    relay: _Relay, monkeypatch: pytest.MonkeyPatch, on_screen: bool
+def _page(target: str, context: str = "ctx-b", kind: str = "page") -> dict[str, Any]:
+    return {"targetId": target, "browserContextId": context, "type": kind}
+
+
+@pytest.mark.parametrize(
+    ("on_screen", "tabs", "stays"),
+    [
+        (False, [_page("theirs")], False),
+        (True, [_page("theirs")], True),
+        (True, None, True),  # nobody can say
+        (True, [_page("theirs", "ctx-c"), _page("w", kind="worker"), _page("b")], False),
+    ],
+)
+async def test_a_chats_own_context_goes_unless_the_person_opened_a_tab_in_it(
+    relay: _Relay,
+    monkeypatch: pytest.MonkeyPatch,
+    on_screen: bool,
+    tabs: list[dict[str, Any]] | None,
+    stays: bool,
 ) -> None:
-    """In the context of a chat that browses apart from the others. Its own tab is gone, and
-    nobody tells us of theirs."""
+    """Of a chat that browses apart from the others. Its own tab can still be in the list."""
     dropped: list[str] = []
+
+    async def listed(method: str, _params: dict[str, Any]) -> dict[str, Any]:
+        assert method == "Target.getTargets"
+        return {} if tabs is None else {"targetInfos": tabs}
 
     async def no_tab(_targets: set[str]) -> None:
         return None
@@ -132,12 +151,14 @@ async def test_a_tab_the_person_opened_themselves_outlives_the_chats_window(
     monkeypatch.setattr(browser_windows, "running_supervisor", lambda: None)
     monkeypatch.setattr(relay, "close_agent_targets", no_tab, raising=False)
     monkeypatch.setattr(relay, "dispose_session_context", drop, raising=False)
+    monkeypatch.setattr(relay, "session_context", lambda key: f"ctx-{key}", raising=False)
+    monkeypatch.setattr(relay, "send", listed)
     relay.headless = not on_screen
     await _open(relay, a=100.0, b=5000.0, c=10.0)
     relay.tabs.remove("b")
     assert await _enter(relay) is None
     assert windows.open_keys(relay) == ["a", "c", "new"]
-    assert dropped == ([] if on_screen else ["b"])
+    assert dropped == ([] if stays else ["b"])
 
 
 async def test_below_the_cap_nothing_closes_however_long_it_is_unused(relay: _Relay) -> None:
@@ -375,6 +396,7 @@ async def test_with_every_window_needed_the_op_waits_and_says_what_the_person_ca
     text = busy["error"]
     assert text.startswith("3 chat windows are open, the most that browser.windows.max_open")
     assert "chat-" not in text, "the model of the chat that asked reads it"
+    assert "short of memory" not in text
     assert "`kirocrew config set browser.windows.max_open <number>`" in text
     if on_screen:
         assert "All 3 are on the user's own screen" in text and "the last 15 minutes" in text
@@ -384,16 +406,144 @@ async def test_with_every_window_needed_the_op_waits_and_says_what_the_person_ca
         assert "sending it can free a place, and closing one of those chats does" in text
 
 
-async def test_memory_that_comes_back_while_the_pages_are_asked_closes_nothing(
-    relay: _Relay, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("on_screen", [False, True])
+@pytest.mark.parametrize(
+    ("limit", "opened", "goes", "let_in"),
+    [
+        (12, 3, False, True),  # four always
+        (12, 4, False, False),
+        (12, 4, True, True),  # one for one
+        (12, 6, False, False),  # those that are open stay
+        (12, 12, False, False),
+        (10, 6, False, True),  # the owner's own number, whatever the memory
+    ],
+)
+async def test_while_memory_is_short_the_default_adds_no_window_past_four(
+    relay: _Relay,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    opened: int,
+    goes: bool,
+    let_in: bool,
+    on_screen: bool,
 ) -> None:
+    async def _refused() -> dict[str, Any] | None:
+        with monkeypatch.context() as m:
+            m.setattr(browser_windows, "LOCK_WAIT_S", 0.01)  # flake-ok: none is ever freed
+            return await _enter(relay)
+
     short = [True]
     monkeypatch.setattr(browser_windows, "_memory_short", lambda: bool(short))
+    monkeypatch.setattr(windows, "limits", lambda: (limit, 0.0))
+    relay.headless = not on_screen
+    relay.tabs = [f"w{n}" for n in range(opened)]
+    await _open(relay, **dict.fromkeys(relay.tabs, browser_windows.ACTIVE_S + 60))
+    if not goes:
+        relay.note_input(set(relay.tabs), person=True)
+    busy = await (_enter(relay) if let_in else _refused())
+    assert (busy is None) is let_in
+    assert len(windows.open_keys(relay)) == opened + (let_in and not goes)
+    if busy is not None:
+        assert busy["code"] == "browser_busy" and "short of memory" in busy["error"]
+        assert ("max_open" in busy["error"]) is (opened == limit), "the limit is in the way"
+        assert ("other programs give back helps" in busy["error"]) is (opened < limit)
+        # A chat that has a window goes on in it.
+        assert await _enter(relay, "w0") is None
+        # What the answer says frees a place does.
+        if on_screen:
+            assert "closing one of them there frees a place at once" in busy["error"]
+            relay.tabs.remove("w1")
+            assert await _enter(relay) is None
+            return
+        assert "at once when fewer than 4 windows are left" in busy["error"]
+        for n in range(1, opened - 3):
+            windows.closed(f"w{n}")
+            assert await _refused() is not None
+        short.clear()
+        assert await _enter(relay, "other") is None, "memory is back"
+        windows.closed("other")
+        short.append(True)
+        windows.closed("w0")
+        assert await _enter(relay) is None, "three were left"
+
+
+@pytest.mark.parametrize("plays", [True, False])
+@pytest.mark.parametrize("for_a_chat", [True, False])
+async def test_memory_that_comes_back_while_a_page_is_asked_closes_nothing_and_ends_the_search(
+    relay: _Relay, monkeypatch: pytest.MonkeyPatch, for_a_chat: bool, plays: bool
+) -> None:
+    short = [True]
+    asked: list[int] = []
+
+    def answer() -> bool:
+        asked.append(1)
+        short.clear()
+        return plays
+
+    monkeypatch.setattr(windows, "ROOM_LOOK_S", 0.01)  # flake-ok: how soon it looks again
+    monkeypatch.setattr(browser_windows, "_memory_short", lambda: bool(short))
+    monkeypatch.setattr(windows, "limits", lambda: (12, 0.0))
     await _open(relay, **dict.fromkeys(relay.tabs, 9999.0))
-    relay.playing = dict.fromkeys(relay.tabs, lambda: bool(short.clear()))
-    await browser_windows._relieve(relay)
-    assert not short, "a page was asked"
-    assert len(windows.open_keys(relay)) == 4
+    relay.playing = dict.fromkeys(relay.tabs, answer)
+    if for_a_chat:
+        assert await _enter(relay) is None
+    else:
+        await browser_windows._relieve(relay)
+    assert len(asked) == 1, "the other pages are not waited for"
+    assert len(windows.open_keys(relay)) == 4 + for_a_chat
+
+
+async def test_a_window_lost_with_its_browser_is_held_to_the_memory_again(
+    relay: _Relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The op had one when it came. While it waited for its chat's own op the browser went away,
+    and four other chats opened theirs on the next one."""
+    monkeypatch.setattr(windows, "limits", lambda: (12, 0.0))
+    monkeypatch.setattr(browser_windows, "_memory_short", lambda: True)
+    await _open(relay, **dict.fromkeys(relay.tabs, 100.0))
+    await _open(relay, new=0.0)
+    lock = windows.window_lock("new")
+    async with lock:
+        waiting = asyncio.ensure_future(_enter(relay))
+        await async_wait_until(lambda: lock.users > 1)
+        windows.closed("new")
+    assert await waiting is None
+    assert windows.open_keys(relay) == ["b", "c", "d", "new"], "one for one"
+
+
+async def test_an_op_that_starts_while_the_memory_is_asked_is_not_waited_for(
+    relay: _Relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _open(relay, a=100.0, b=9000.0, c=10.0)
+    lock = windows.window_lock("b")
+    loop = asyncio.get_running_loop()
+
+    async def op() -> None:
+        await lock.acquire()
+
+    def short() -> bool:
+        if not lock.locked():
+            asyncio.run_coroutine_threadsafe(op(), loop).result()
+        return True
+
+    monkeypatch.setattr(browser_windows, "_memory_short", short)
+    assert await browser_windows.make_room(relay, short=True) is True
+    assert windows.open_keys(relay) == ["b", "c"]
+    lock.release()
+
+
+async def test_memory_that_comes_back_while_the_op_waits_lets_it_in(
+    relay: _Relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    short = [True, True]  # as the op comes, and the first time it looks again
+    monkeypatch.setattr(windows, "ROOM_LOOK_S", 0.01)  # flake-ok: how soon it looks again
+    monkeypatch.setattr(browser_windows, "_memory_short", lambda: bool(short) and short.pop())
+    monkeypatch.setattr(windows, "limits", lambda: (12, 0.0))
+    relay.tabs = [f"w{n}" for n in range(4)]
+    await _open(relay, **dict.fromkeys(relay.tabs, 100.0))
+    relay.note_input(set(relay.tabs), person=True)
+    assert await _enter(relay) is None
+    assert len(windows.open_keys(relay)) == 5 and not short
 
 
 async def test_a_turn_that_ends_while_the_op_waits_lets_it_in(
@@ -503,7 +653,7 @@ async def test_only_the_owners_own_time_closes_a_window_by_the_clock(
         browser=SimpleNamespace(windows=BrowserWindowsConfig.from_raw({"idle_minutes": minutes}))
     )
     monkeypatch.setattr("kiro_crew.config.KiroCrewConfig.load", lambda: config)
-    assert windows.limits() == (4, (minutes or 0) * 60.0)
+    assert windows.limits() == (12, (minutes or 0) * 60.0)
     armed: list[tuple[float, Any]] = []
     monkeypatch.setattr(windows, "arm_idle", lambda _key, s, then: armed.append((s, then)))
     assert await _enter(relay) is None
@@ -535,22 +685,26 @@ async def test_a_takeover_that_ends_is_noted_as_the_persons(relay: _Relay) -> No
     assert relay.notes == {}
 
 
-def test_the_stored_idle_time_goes_once_and_an_owners_number_stays() -> None:
-    """A whole-config save of an earlier build wrote 15 minutes for everybody. The number of
-    windows that it wrote beside them stays."""
+@pytest.mark.parametrize(
+    ("name", "old", "other"), [("idle_minutes", 15, 30), ("max_open", 4, 6), ("max_open", 4, 3)]
+)
+def test_the_stored_default_goes_once_and_an_owners_number_stays(
+    name: str, old: int, other: int
+) -> None:
+    """A whole-config save of an earlier build wrote both for everybody."""
     from kiro_crew.config import superseded_defaults as sd
     from kiro_crew.config.loader import KiroCrewConfig
 
-    key, old = "browser.windows.idle_minutes", 15
+    key = f"browser.windows.{name}"
 
     def _goes(value: Any, stamp: str = "0.18.0", **ledger: Any) -> bool:
-        stored = {"max_open": 4, "idle_minutes": value}
+        stored = {"max_open": 9, "idle_minutes": None, name: value}
         base = {"browser": {"windows": stored}, "meta": {"lastTouchedVersion": stamp}}
         rows = sd.auto_adoptable(base, **{"acked": {}, "adopted": {}, **ledger})
         assert [e.dotted_key for e in rows] in ([], [key])
         return bool(rows)
 
-    assert _goes(old) and not _goes(30) and not _goes(None)
+    assert _goes(old) and not _goes(other) and not _goes(None)
     # Main called itself 0.19.0 before the default moved, its own builds too.
     for stamp in ("0.19.0-nightly.20261203t120000", "0.19.0", "0.19.0.7"):
         assert _goes(old, stamp)
@@ -560,4 +714,4 @@ def test_the_stored_idle_time_goes_once_and_an_owners_number_stays() -> None:
     assert not _goes(old, acked={key: old}) and not _goes(old, adopted={key: old})
     # What is saved now: a build before it reads null as its own default.
     saved = KiroCrewConfig().to_dict()["browser"]["windows"]
-    assert saved == {"max_open": 4, "idle_minutes": None}
+    assert saved == {"max_open": 12, "idle_minutes": None}
