@@ -12414,11 +12414,26 @@ not one before it with the same words; a line that was stopped, or that
 ended only after the words had come, is none (`ReadLine.whole`). With nothing left, it was the voice. What is left is
 judged by the rules here against the other lines read since then, not against those that came off, since it can be one
 of them after a "Do not"; where the last line read came off, no echo can follow, and it goes. Where no line came off,
-the rules here judge the whole phrase as if no start had been told: a late echo whose first line was misheard, or that
-has no end marks (Chinese has hardly any), is still sent.
-A line read in the last 8 s also comes off where nothing tells a start: a soft echo of it with a request behind reads
-like a person who says it back first, so only the request goes. This was measured with the local recognizer and replies
-read aloud; the live voice was not measured for it, and its frames have no such key.
+the rules here judge the whole phrase as if no start had been told.
+A short line that was heard wrongly can share no word with itself: the local recognizer writes "One, poweeds." for the
+list item "1. Pull weeds.". So, before these rules, the phrase is laid along the lines by its letters
+(`withoutMisheard`), where it began as one of them did (within `ECHO_TAIL_MS`, by the recognizer's start or the level
+meter's; before a line only where the one before it was just over, since what begins in silence is the person's) or
+stands behind a line that came off. Sentence by sentence it comes off where it has at least `ECHO_SHARE` of the
+letters of a line, or of a few lines heard as one sentence, and where its first word is as like the first of those
+lines; what is left goes, unless it is mostly the words of the lines after them. The first word is what keeps a
+correction that begins as the next item does ("No, Sunday." over "2, Sunday."). One word alone never comes off
+("Three." over "3, May."), nor two sentences of one word ("One. Stop." over "1, Shop."), nor a sentence that goes on
+after the line ("One, pull weeds, stop."), nor one with another number or sign in it ("-5" over "5", "Room forty" over
+"Room 14": `otherNumber`). A line that was stopped is not in it, nor one that began once the words were all there or
+went on for more than `ECHO_TAIL_MS` then, nor what began after a question. The lines are taken as written and as
+text-to-speech says them, with their numbers in English words (`words` of each `voice_chunk`: voice-streaming.md),
+which `noteWords` keeps apart (`reading`): `isEcho` does not count them, since "Two." alone can be the person's choice
+from the list. A late echo whose first word is another one, or that has no end marks (Chinese has hardly any), is
+still sent, and so is a Chinese line written in other characters of the same sound. A line read in the last 8 s also
+comes off where nothing tells a start: a soft echo of it with a request behind reads like a person who says it back
+first, so only the request goes. All this was measured with the local recognizer and replies read aloud; the live
+voice was not measured for it: its frames have no such key, and nothing goes by letters while it runs.
 What begins after a question the voice read to its end goes though it repeats the question's
 words, as "Mail" after "Notes or Mail?" does, while nothing plays since. When no sound dates such words
 (a voice too quiet for the meter), they go when they came after the question ended, unless they are the whole question, word for word (`isWholeLine`),
@@ -13808,7 +13823,7 @@ Pinned by `test_desktop_agent_drawing_items.py`, `test_desktop_agent_drawing_chi
 | `dashboard/handlers/computer_use_settings_window.py` | The desktop agent's ninth route, System Settings' window frame for the permission guide, behind the same gate and the keystone |
 | `dashboard/desktop_agent_sessions.py` | The desktop agent chat's session tools: which chat they answer (`desktop_chat_of`, `with_desktop_tools`), the roster from the owner's sidebar less the rows they never read, the overview and what an open names |
 | `dashboard/desktop_agent_sessions_find.py` | `sessions_find`: the field match over title, summary, folder and tags, and the dashboard's content search, ranked and given a reason |
-| `spoken_match.py` | Whether a duplex voice provider's words are the sentence core asked for |
+| `spoken_match.py` | Whether a duplex voice provider's words are the sentence core asked for, and a line as text-to-speech says it, its numbers in words |
 | `computer_use/desktop_agent/voice_choice.py` | The duplex voice provider the owner picked |
 | `dashboard/duplex_voice.py` | One duplex voice session: the frames and the two rules |
 | `duplex_nova.py` | Core's own duplex voice provider, Amazon Nova Sonic: the signed stream, the session, what the row says |

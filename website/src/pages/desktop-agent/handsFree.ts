@@ -166,28 +166,110 @@ const SENTENCE_ENDS = new Set(['.', '!', '?', '…', '。', '！', '？', '؟', 
 /** The marks that change the word they touch, as in "-5", "$5", "5%" or "C++". */
 const SIGNS = new Set(['-', '−', '+', '#', '%', '°', '$', '€', '£', '¥'])
 
+/** Whether *word* has a digit in it. */
+function hasDigit(word: string): boolean {
+  return [...word].some(mark => mark >= '0' && mark <= '9')
+}
+
+/** The words of *text*, each with the signs that touch it. A hyphen that joins two words without a digit, as in
+ *  "well-known", is none. */
+function signedWords(text: string): Word[] {
+  const sign = (at: number, before?: Word, after?: Word) =>
+    SIGNS.has(text[at]) && !(text[at] === '-' && before?.end === at && after?.start === at + 1 && !hasDigit(before.token + after.token)) ? text[at] : ''
+  return wordsOf(text).map((w, n, all) => ({ ...w, token: sign(w.start - 1, all[n - 1], w) + w.token + sign(w.end, w, all[n + 1]) }))
+}
+
+/** The words of *text* with a digit or a sign. */
+function valuesOf(text: string): string {
+  return signedWords(text).map(w => w.token).filter(word => hasDigit(word) || SIGNS.has(word[0]) || SIGNS.has(word.slice(-1))).join(' ')
+}
+
+/** Whether *heard* has another number or sign than *lines*, each read as *form* gives it. */
+function otherNumber(heard: string, lines: readonly ReadLine[], form: (line: ReadLine) => string): boolean {
+  const words = tokens(heard)
+  // A number in words, but for the first word: how like that one must be is asked before.
+  const spelled = lines.flatMap(line => tokens(form(line)).slice(1).filter(word => !tokens(line.forms[0]).includes(word)))
+  return valuesOf(heard) !== valuesOf(lines.map(form).join(' ')) || !spelled.every(word => words.includes(word))
+}
+
+/** Whether a sentence of *text* ends with the *n*th of its *words*. */
+function endsSentence(text: string, words: readonly Word[], n: number): boolean {
+  return n === words.length || [...text.slice(words[n - 1].end, words[n].start)].some(mark => SENTENCE_ENDS.has(mark))
+}
+
+/** *text* behind the sentence that ends with the *n*th of its *words*. */
+function behind(text: string, words: readonly Word[], n: number): string {
+  if (n === words.length) return ''
+  let at = words[n - 1].end
+  while (!SENTENCE_ENDS.has(text[at])) at++
+  while (SENTENCE_ENDS.has(text[at])) at++
+  return text.slice(at).trim()
+}
+
 /** *heard* without the lines of *played* it begins with (*off*), and the lines the rest can be an echo of:
  *  each comes off whole and word for word, in the order they played, and only where a sentence of *heard*
  *  ends with it. Null where none does. */
 export function withoutLines(heard: string, played: readonly ReadLine[]): { rest: string; off: readonly ReadLine[]; left: readonly ReadLine[] } | null {
-  const sign = (mark: string) => (SIGNS.has(mark) ? mark : '')
-  const signed = (text: string) => wordsOf(text).map(w => ({ ...w, token: sign(text[w.start - 1]) + w.token + sign(text[w.end]) }))
-  const words = signed(heard)
-  const endsSentence = (n: number) => n === words.length || [...heard.slice(words[n - 1].end, words[n].start)].some(mark => SENTENCE_ENDS.has(mark))
+  const words = signedWords(heard)
   let n = 0
-  const off = played.filter(({ forms, whole }) => {
-    const line = whole && forms.map(signed).find(form => form.length > 0 && form.every((w, i) => w.token === words[n + i]?.token) && endsSentence(n + form.length))
+  const off = played.filter(({ forms, said, whole }) => {
+    const line = whole && [...forms, ...(tokens(said).length > 1 ? [said] : [])].map(signedWords).find(form => form.length > 0 && form.every((w, i) => w.token === words[n + i]?.token) && endsSentence(heard, words, n + form.length))
     if (line) n += line.length
     return line
   })
   if (n === 0) return null
   // Once the last line read came off, its sound is over.
   const left = off.at(-1) === played.at(-1) ? [] : played.filter(line => !off.includes(line))
-  if (n === words.length) return { rest: '', off, left }
-  let at = words[n - 1].end
-  while (!SENTENCE_ENDS.has(heard[at])) at++
-  while (SENTENCE_ENDS.has(heard[at])) at++
-  return { rest: heard.slice(at).trim(), off, left }
+  return { rest: behind(heard, words, n), off, left }
+}
+
+/** The edits that make each start of *heard* out of a text and *more*, from those for the text alone. */
+function editsWith(heard: string, more: string, alone: readonly number[] = Array.from({ length: heard.length + 1 }, (_, i) => i)): readonly number[] {
+  return [...more].reduce((before, letter) => {
+    const edits = [before[0] + 1]
+    for (let i = 1; i <= heard.length; i++) edits.push(Math.min(before[i] + 1, edits[i - 1] + 1, before[i - 1] + (heard[i - 1] === letter ? 0 : 1)))
+    return edits
+  }, alone)
+}
+
+/** What a start of *end* letters has in common with the text of these *edits*, over `ECHO_SHARE` of it. */
+function overShare(edits: readonly number[], end: number): number {
+  return Math.max(end, edits[0]) * (1 - ECHO_SHARE) - edits[end]
+}
+
+/** *heard* without the lines it begins with, where they were heard wrongly, and the lines read after them.
+ *  A short line can then share no word with itself ("One, poweeds." for "1. Pull weeds."), so this goes by
+ *  the letters, one sentence of *heard* after the other. It comes off where it has `ECHO_SHARE` of the letters
+ *  of a line, or of a few heard as one sentence, and its first word is as like theirs: "No, Sunday." over
+ *  "2. Sunday." is the person's. So is what goes on after the line ("One, pull weeds, stop."), and one word
+ *  alone, and one with another number in it ("-5" over "5"). Null where none does. */
+export function withoutMisheard(heard: string, played: readonly ReadLine[]): { rest: string; left: readonly ReadLine[] } | null {
+  const all = wordsOf(heard)
+  // The number of a list item can be written as a sentence of its own ("8. Guess list."), but "One. Stop." is two.
+  const last = all.findIndex((_, n) => n > 0 && endsSentence(heard, all, n + 1))
+  if (last < 1 || (last === 1 && endsSentence(heard, all, 1))) return null
+  const words = all.slice(0, last + 1).map(w => w.token)
+  const ends = words.map((_, n) => words.slice(0, n + 1).join('').length)
+  for (const form of [(line: ReadLine) => line.forms[0], (line: ReadLine) => line.said]) {
+    const first = played.length > 0 && tokens(form(played[0]))[0]
+    if (!first || overShare(editsWith(words[0], first), ends[0]) < 0) continue
+    let edits = editsWith(words.join(''), '')
+    let most = 0
+    for (let n = 0; n < played.length && played[n].whole && edits[0] * ECHO_SHARE <= ends[last]; n++) {
+      edits = editsWith(words.join(''), tokens(form(played[n])).join(''), edits)
+      const over = ends.map(end => overShare(edits, end))
+      const best = Math.max(...over)
+      if (best < most) continue
+      most = best
+      if (over[last] < best || otherNumber(heard.slice(0, all[last].end + 1), played.slice(0, n + 1), form)) continue
+      const behindIt = { rest: behind(heard, all, last + 1), left: played.slice(n + 1) }
+      // The next ones can be heard right.
+      const exact = withoutLines(behindIt.rest, behindIt.left)
+      const next = exact ? { rest: exact.rest, left: played.slice(played.indexOf(exact.off.at(-1)!) + 1) } : behindIt
+      return withoutMisheard(next.rest, next.left) ?? next
+    }
+  }
+  return null
 }
 
 /** Whether *line* ends as a question. */

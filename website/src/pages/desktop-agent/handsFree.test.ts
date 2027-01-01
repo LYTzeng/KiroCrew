@@ -22,6 +22,7 @@ import {
   tokens,
   withoutAddress,
   withoutLines,
+  withoutMisheard,
 } from './handsFree'
 
 const NAME = 'Kiro Crew'
@@ -113,8 +114,12 @@ describe('the self-echo guard', () => {
   })
 })
 
+/** A line read to its end: as written, and as a duplex provider said it. */
+const line = (...forms: string[]) => ({ forms, said: forms[forms.length - 1], from: 0, whole: true })
+/** One that text-to-speech reads as *said*. */
+const reads = (text: string, said: string) => ({ ...line(text), said })
+
 describe('withoutLines', () => {
-  const line = (...forms: string[]) => ({ forms, whole: true })
   const [opened, pages, read] = [line('I opened it.'), line('It has 2 pages.', 'It has two pages'), line('Read them?')]
   const played = [opened, pages, read]
 
@@ -125,6 +130,8 @@ describe('withoutLines', () => {
     expect(withoutLines('It has 2 pages. Read it', played)).toEqual({ rest: 'Read it', off: [pages], left: [opened, read] })
     expect(withoutLines('I opened it. Opened it.', [opened, { ...opened }])).toEqual({ rest: 'Opened it.', off: [opened], left: [opened] })
     expect(withoutLines('我打开了。好的', [line('我打开了。')])).toMatchObject({ rest: '好的', left: [] })
+    expect(withoutLines('Two.', [reads('2.', 'two.')])).toBeNull()
+    expect(withoutLines('One, pull weeds. Make it red.', [reads('1, Pull weeds.', 'one, Pull weeds.')])).toMatchObject({ rest: 'Make it red.', left: [] })
   })
 
   it('takes nothing from the middle or the end, no part of a line, and none the sentence goes on after', () => {
@@ -132,6 +139,56 @@ describe('withoutLines', () => {
       expect(withoutLines(heard, played)).toBeNull()
     }
     expect(withoutLines('I opened it. Go on.', [{ ...opened, whole: false }])).toBeNull()
+    expect(withoutLines('Use 4-2. Go on.', [line('Use 4+2.')])).toBeNull()
+  })
+})
+
+describe('withoutMisheard: lines heard wrongly, by their letters', () => {
+  const list = [reads('1, Pull weeds.', 'one, Pull weeds.'), reads('2, Water plants.', 'two, Water plants.'), reads('3, Mow the grass.', 'three, Mow the grass.')]
+
+  it.each([
+    // What the recognizers wrote on a Mac for these lines.
+    ['One, poweeds.', list, '', 2],
+    ['One did the soil.', [reads('1. Dig the soil.', 'one. Dig the soil.')], '', 0],
+    ['One, loose and hard soil.', [reads('1. Loosen hard soil.', 'one. Loosen hard soil.')], '', 0],
+    ['Trash Ken Harmer River.', [line('Trash can harm a river.')], '', 0],
+    ['To mail.', [reads('2, Mail.', 'two, Mail.')], '', 0],
+    // A hyphen that joins two words is no sign.
+    ['One, well known park.', [reads('1, Well-known parks.', 'one, Well-known parks.')], '', 0],
+    ['Set it two -5.', [line('Set it to -5.')], '', 0],
+    // With its digit, several lines in one sentence, and each in its own.
+    ['1. Pull wheats.', list, '', 2],
+    ['8. Guess list.', [reads('8, Guest list.', 'eight, Guest list.')], '', 0],
+    ['One, poweeds, two, water plans.', list, '', 1],
+    ['One, poweeds. Two, water plans. Three, now the grass.', list, '', 0],
+    // What the person says behind it stays, a short word too, and what is like the next line but for its first word.
+    ['One, poweeds. No, Sunday.', [list[0], reads('2, Sunday.', 'two, Sunday.')], 'No, Sunday.', 1],
+    ['One, check. Stop.', [reads('1, Check stock.', 'one, Check stock.')], 'Stop.', 0],
+    ['One, poweeds. Two, water plans. Two.', list, 'Two.', 1],
+    ['One, poweeds. Done. Two, water plans. Ready. Stop.', [list[0], line('Done.'), list[1], line('Ready.')], 'Stop.', 0],
+    ['The third one lifts tools for winter. Which one should I open? I want to grow tomatoes.', [line('The third one lists tools for winter.'), line('Which one should I open?')], 'I want to grow tomatoes.', 0],
+  ])('%s', (heard, played, rest, left) => {
+    expect(withoutMisheard(heard, played)).toEqual({ rest, left: left === 0 ? [] : played.slice(-left) })
+  })
+
+  it.each([
+    ['another first word', 'No, pull weeds.', list],
+    ['its first word alone', 'Three.', [reads('3, May.', 'three, May.')]],
+    ['a sentence that goes on after it', 'One, pull weeds, stop.', list],
+    ['its first word and something else', 'One more coffee, please.', list],
+    ['a later line', 'Two, waiter plants.', list],
+    ['a number with another sign', 'Set it to -5 degrees. Keep the rest.', [line('Set it to 5 degrees.')]],
+    ['a number without its sign', 'Set it to 5. Keep the rest.', [line('Set it to -5.')]],
+    ['another number', 'Room 15, floor 3. Keep the rest.', [line('Room 14, floor 2.')]],
+    ['another number in words', 'Room forty. Keep the rest.', [reads('Room 14.', 'Room fourteen.')]],
+    ['two sentences where the line has one', 'Stop. Record.', [line('Stop recording.')]],
+    ['the number of an item and a word like the item', 'One. Stop.', [reads('1, Shop.', 'one, Shop.')]],
+    ['that number in digits', '1. Stop.', [reads('1, Shop.', 'one, Shop.')]],
+    ['a line that was stopped', 'One, poweeds.', [{ ...list[0], whole: false }]],
+    ['nothing read', 'One, poweeds.', []],
+    ['no words', '...', list],
+  ])('nothing comes off for %s', (_what, heard, played) => {
+    expect(withoutMisheard(heard, played)).toBeNull()
   })
 })
 

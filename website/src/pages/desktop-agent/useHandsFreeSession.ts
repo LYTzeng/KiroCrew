@@ -79,6 +79,7 @@ import {
   tokens,
   withoutAddress,
   withoutLines,
+  withoutMisheard,
 } from './handsFree'
 
 export interface HandsFreeHost {
@@ -357,21 +358,30 @@ export function useHandsFreeSession(host: HandsFreeHost) {
     // with the same words: with that not in front, the answer goes as it is.
     const cut = answers && begins?.off.at(-1) !== read.at(-1) ? null : begins
     const said = cut?.rest ?? words
-    const lines = cut?.left ?? linesSince(since - ECHO_TAIL_MS, last)
+    // A line heard wrongly still begins when it was read, and the next one behind a line that came off.
+    // Its words can be there before it ends: its sound is quiet at the end. What began in silence, before
+    // the first of them, is the person's; between two lines the recognizer can tell a start a little early.
+    const now = linesSince(began - ECHO_TAIL_MS, last + ECHO_TAIL_MS).filter(line => line.from <= last)
+    const known = (dated || heardFrom !== undefined) && (question === null || began < question.at)
+    const starts = cut ? [read.indexOf(cut.off.at(-1)!) + 1] : now.flatMap((line, n) => (known && began >= now[0].from && Math.abs(began - line.from) <= ECHO_TAIL_MS ? [n] : []))
+    // The live voice has its own recognizer, and this was not measured with it.
+    const misheard = answers || duplexSession() ? null : starts.reduce<ReturnType<typeof withoutMisheard>>((found, n) => found ?? withoutMisheard(said, now.slice(n)), null)
+    const rest = misheard?.rest ?? said
+    const lines = (misheard ?? cut)?.left ?? linesSince(since - ECHO_TAIL_MS, last)
     // Words of no known start that came once a question had ended are its late sound only
     // as the whole question, or with nothing in them that one line before it did not say.
     const echo = !dated && question !== null && came >= question.at && (by === null || by >= question.at)
-      ? isWholeLine(said, formsOf(lines)) || oneLineSaidAll(said, formsOf(lines, question.line))
-      : isEcho(said, formsOf(lines))
-    if (tokens(said).length === 0 || (!answers && echo)) {
+      ? isWholeLine(rest, formsOf(lines)) || oneLineSaidAll(rest, formsOf(lines, question.line))
+      : isEcho(rest, formsOf(lines))
+    if (tokens(rest).length === 0 || (!answers && echo)) {
       setPulse(n => n + 1)
       return
     }
     touch()
-    const request = withoutAddress(said, getProductName())
+    const request = withoutAddress(rest, getProductName())
     // After a question the name alone is the answer ("Which app?").
     if (tokens(request).length > 0) hostRef.current.deliver(request)
-    else if (question !== null) hostRef.current.deliver(said)
+    else if (question !== null) hostRef.current.deliver(rest)
   }, [touch])
 
   /** The utterance in progress ended: its words leave the field. *nextBegan*:

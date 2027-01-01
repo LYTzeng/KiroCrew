@@ -151,13 +151,13 @@ describe('hands-free session: the agent\'s own voice is never sent by itself', (
     ['all of it, some words misheard', LONG, ALL.replace('beta3 gamma3', 'better grandma').replace('delta9', ''), null],
     ['the person\'s words behind it', LONG, `${ALL} Make it red`, 'Make it red'],
     ['a number under zero behind it', LONG, `${ALL} -5`, '-5'],
-    ['only words of the person, which it said long before', LONG, 'alpha1 beta1 gamma2 delta5', 'alpha1 beta1 gamma2 delta5'],
+    ['only words of the person, which it said long before', LONG, 'delta5 gamma2 beta1 alpha1', 'delta5 gamma2 beta1 alpha1'],
     ['a line and its opposite', [SEND], `${SEND} Do not send the final report to everyone on the list.`, 'Do not send the final report to everyone on the list.'],
     ['a line and the opposite of one before it', ['Send the report to everyone.', 'Done.'], 'Done. Do not send the report to everyone.', 'Do not send the report to everyone.'],
     ['the same, but the voice read on', ['Send the report to everyone.', 'Done.', 'The next file is open.'], 'Done. Do not send the report to everyone.', null],
     ['a statement and its question', FOLDER, FOLDER.join(' '), null],
     ['a statement, its question and the answer', FOLDER, `${FOLDER.join(' ')} No.`, 'No.'],
-    ['a part of a line and a request', [NOTES], 'I found your notes in the shared project folder. Cancel tomorrow\'s meeting.', null],
+    ['a part of a line and a request', [NOTES], 'I found your notes in the shared project folder. Cancel tomorrow\'s meeting.', 'Cancel tomorrow\'s meeting.'],
     ['a request between two lines', REPORT, `${REPORT[0]} ${CANCEL} ${REPORT[1]}`, `${CANCEL} ${REPORT[1]}`],
     ['a line with its number in words', [BACKUP], BACKUP.replace('2026', 'two thousand twenty six'), null],
     ['a line whose end is there twice', ['The meeting is at noon.'], 'The meeting is at noon at noon.', null],
@@ -170,6 +170,150 @@ describe('hands-free session: the agent\'s own voice is never sent by itself', (
     await hears(view, words, began)
     expect(deliver.mock.calls).toEqual(sent === null ? [] : [[sent]])
     expect(view.result.current.pulse).toBe(sent === null ? 1 : 0)
+  })
+
+  // A numbered list, as text-to-speech reads it. What it heard back was the first of them.
+  const LIST = ['1, Pull weeds.', '2, Sunday.', '3, Mow the grass.']
+  it.each<[string, number, number | 'told' | 'stopped', string, string | null]>([
+    ['its first item heard wrongly is not sent', 1, 100, 'One, poweeds.', null],
+    ['nor where only the recognizer tells when it began', 1, 'told', 'One, poweeds.', null],
+    ['what the person says behind it goes without it', 1, 100, 'One, poweeds. Make it red.', 'Make it red.'],
+    ['what began in the middle of it goes', 1, 900, 'One, poweeds.', 'One, poweeds.'],
+    ['what the person says over it goes, as it was stopped', 1, 'stopped', 'One, poweeds.', 'One, poweeds.'],
+    ['a correction that begins as the next item does goes', 2, 100, 'No, Sunday.', 'No, Sunday.'],
+    ['so does the number of an item, as it ends', 2, 1_900, 'Two.', 'Two.'],
+  ])('a list read aloud: %s', async (_what, count, when, words, sent) => {
+    const view = mount()
+    await openSession(view)
+    let began = 0
+    LIST.slice(0, count).forEach((line, n) => {
+      noteWords(line, `${['one', 'two', 'three'][n]}${line.slice(1)}`, 'reading')
+      noteSpoken(line)
+      startsPlaying(view, line)
+      const at = typeof when === 'number' ? when : 100
+      wait(at)
+      began = Date.now()
+      if (n === count - 1 && when !== 'told') act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+      wait(2_000 - at)
+      if (when === 'stopped') noteVoiceCut(true)
+      stopsPlaying(view)
+    })
+    act(() => voice.setLevel(0))
+    await hears(view, words, when === 'told' ? began : undefined)
+    expect(deliver.mock.calls).toEqual(sent === null ? [] : [[sent]])
+  })
+
+  it('a short line just before it does not hide the line that was heard wrongly', async () => {
+    const view = mount()
+    await openSession(view)
+    noteWords(LIST[0], 'one, Pull weeds.', 'reading')
+    startsPlaying(view, 'Yes.')
+    wait(400)
+    startsPlaying(view, LIST[0])
+    wait(50)
+    act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+    wait(1_950)
+    stopsPlaying(view)
+    await hears(view, 'One, poweeds.')
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
+  it('what stands behind a line heard wrongly goes, though most of the words are the line\'s', async () => {
+    const view = mount()
+    await openSession(view)
+    startsPlaying(view, 'Pull weeds by the fence.')
+    act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+    wait(2_000)
+    stopsPlaying(view)
+    await hears(view, 'Pull wheat by the fence. Stop.')
+    expect(deliver.mock.calls).toEqual([['Stop.']])
+  })
+
+  it('so does an answer in the words of the question, behind a line heard wrongly', async () => {
+    const view = mount()
+    await openSession(view)
+    readsAloud(view, ['I opened it.', 'It has two pages.', 'Notes or Mail?'])
+    wait(1_000)
+    await hears(view, 'I opened it. It has to pages. Mail.')
+    expect(deliver.mock.calls).toEqual([['Mail.']])
+  })
+
+  it('a line that began once the words were there does not say what stands behind the one heard wrongly', async () => {
+    const view = mount()
+    await openSession(view)
+    noteWords(LIST[0], 'one, Pull weeds.', 'reading')
+    startsPlaying(view, LIST[0])
+    act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+    wait(1_900)
+    act(() => voice.setPartial('One, poweeds. Mail.'))
+    wait(100)
+    startsPlaying(view, '2, Mail.')
+    wait(100)
+    await hears(view, 'One, poweeds. Mail.')
+    expect(deliver.mock.calls).toEqual([['Mail.']])
+  })
+
+  it('words that were all there long before the line ended are the person\'s', async () => {
+    const view = mount()
+    await openSession(view)
+    startsPlaying(view, 'Open Notes.')
+    act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+    wait(1_000)
+    act(() => voice.setPartial('Open Photos.'))
+    wait(1_000)
+    stopsPlaying(view)
+    await hears(view, 'Open Photos.')
+    expect(deliver.mock.calls).toEqual([['Open Photos.']])
+  })
+
+  it('words that began in silence, before the line did, are the person\'s', async () => {
+    const view = mount()
+    await openSession(view)
+    const began = Date.now()
+    wait(400)
+    startsPlaying(view, 'Open Mail.')
+    wait(1_500)
+    stopsPlaying(view)
+    await hears(view, 'Open Maps.', began)
+    expect(deliver.mock.calls).toEqual([['Open Maps.']])
+  })
+
+  it('a start told a little early, between two lines, is still that of the second', async () => {
+    const view = mount()
+    await openSession(view)
+    startsPlaying(view, 'Gardens need water.')
+    wait(2_000)
+    stopsPlaying(view)
+    wait(300)
+    const began = Date.now()
+    wait(300)
+    startsPlaying(view, 'The third one lists tools for winter.')
+    wait(2_500)
+    stopsPlaying(view)
+    await hears(view, 'The third one lifts two for winters.', began)
+    expect(deliver).not.toHaveBeenCalled()
+  })
+
+  it('a correction that changes only the sign of a number goes whole', async () => {
+    const view = mount()
+    await openSession(view)
+    startsPlaying(view, 'Set it to 5.')
+    wait(100)
+    act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+    wait(1_400)
+    stopsPlaying(view)
+    await hears(view, 'Set it to -5. Keep the other settings unchanged.')
+    expect(deliver.mock.calls).toEqual([['Set it to -5. Keep the other settings unchanged.']])
+  })
+
+  it('an answer that sounds like the question goes, as it began after it', async () => {
+    const view = mount()
+    await openSession(view)
+    readsAloud(view, ['Which one?'])
+    wait(100)
+    act(() => voice.setLevel(SPEECH_ONSET_LEVEL))
+    await hears(view, 'Which won.', Date.now())
+    expect(deliver.mock.calls).toEqual([['Which won.']])
   })
 
   const PAYMENT = 'Your payment is due on the first Monday.'
