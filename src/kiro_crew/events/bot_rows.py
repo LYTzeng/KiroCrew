@@ -18,7 +18,7 @@ import functools
 from collections.abc import Awaitable, Callable
 from typing import Any, Optional
 
-from kiro_crew.events.api import HEALTHS_ENDED
+from kiro_crew.events.api import HEALTHS_ENDED, Refused
 
 #: The ``bot_id`` of the Bot at an address now; ``""`` for none, None when that cannot be
 #: read now.
@@ -77,6 +77,27 @@ def controls(row: dict[str, Any], session_key: str, owner: str) -> bool:
     *row*: an owned row only its owner, any other row only its session."""
     held = owner_of(row)
     return held == owner if held else row["made_by"] == session_key
+
+
+#: Whether the turn that calls now is its owner's own trusted turn (``dashboard.owner_turn``).
+OwnerTurn = Callable[[], bool]
+
+
+def never_owners_turn() -> bool:
+    return False
+
+
+def may_change(owner: str, owner_turn: OwnerTurn) -> None:
+    """THE decision for every create, update and cancel of a row: one that *owner* (a
+    ``bot_id``) owns, or would own once made, changes only in its owner's own trusted turn,
+    asked at the moment of the change; a row with no owner keeps its session's rules.
+    ``Refused`` otherwise, and nothing changes."""
+    if owner and not owner_turn():
+        raise Refused(
+            "not_owner_turn",
+            "only the owner's own message in this Bot's thread changes what this Bot "
+            "subscribes to; a wake, another chat's message, a job or a teammate does not",
+        )
 
 
 async def owner_lost(row: dict[str, Any], owner_now: OwnerNow) -> Optional[bool]:
