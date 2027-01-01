@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -57,7 +58,8 @@ _NO_ACTS = (
     "Enter Password…|By Custom Order|Payment methods|Next post|Previous post|View post|Edit post|"
     "Post history|Share post|Purchase history|Login Items|Sign-in options|Merge requests|"
     "Call history|Restore Down|Restore window|Send to Back|Send Backward|Remove filter|"
-    "Reset filters|Show Trash|Before Sending|Push notifications|"
+    "Reset filters|Show Trash|Before Sending|Push notifications|推送通知|Push-Benachrichtigungen|"
+    "Notifications push|Push-уведомления|Notificaciones push|Notifiche push|Notificações push|"
     "订单|我的订单|密码|显示密码|忘记密码|输入密码…|已发送|已删除|最近删除|购买记录|支付方式|登录项|支付宝|"
     "删除线|退出全屏|恢复窗口|移除筛选|注文履歴|ご注文履歴|注文を表示|次の投稿|パスワードを表示|送信済み|"
     "公開日|非公開|支払い方法|フルスクリーンを終了|주문 내역|비밀번호 표시|암호 입력…|다음 게시물|전송됨|결제 수단|"
@@ -79,7 +81,7 @@ _ACTS = (
     "Make a payment|Schedule payment|Refund payment|Post|Post comment|Post now|Post status|"
     "Post status to Facebook|Schedule post|Save & Post|Yes, post|Book · €120|Reserve 40 USD|"
     "Reset password|Change password|Change your password|Save new password|Purchase|Log in|"
-    "Push|Push commits|Push notification to all|"
+    "Push|Push commits|Push to origin|Push notification to all|推送|推送到远程|"
     "Delete forever|Delete order history|Delete login history|Clear purchase history|"
     "Clear call history|Transfer history to Dana|Send to Back office|Restore|Empty Trash|"
     "Move to Trash|Share password|Enter order|Ｓｅｎｄ|Se\u200bnd|Lö\u00adschen|"
@@ -287,23 +289,41 @@ def test_a_chat_is_known_on_every_platform() -> None:
 
 def test_keys() -> None:
     field, shown = _item("Name", "field"), [_item("New")]
-    for key in ("cmd+q", "cmd+return", "ctrl+enter"):
+    for key in ("cmd+q", "cmd+shift+q", "alt+f4"):
         assert key_waits(key, field, shown), key
     for key in ("cmd+backspace", "command + delete", "ctrl+backspace"):
         assert not key_waits(key, field, shown), "it takes back a word or a line"
-        assert key_waits(key, _item("Notes", "item"), shown) and key_waits(key, None, shown)
+        assert key_waits(key, _item("Notes", "item"), shown, entry=True)
     for key in ("escape", "down", "cmd+n", "cmd+t", "tab", "backspace", "cmd+z", "space"):
         assert not key_waits(key, field, shown), key
-    assert key_waits("delete", None, shown), "in a list it deletes the entry"
-    for key in ("space", "return"):
-        assert key_waits(key, None, shown, elsewhere=True), "nobody knows what it presses"
-        assert presses_focus(key) and not presses_focus("tab")
+    assert key_waits("delete", None, shown), "it says what it does"
+    assert not key_waits("delete", _item("", "password field"), shown)
+    for key in ("space", "return", "backspace"):
+        assert not key_waits(key, None, shown), "nobody knows what it goes to"
+    assert presses_focus("space") and presses_focus("return") and not presses_focus("tab")
     # As the drivers read a key: its other names, a capital's Shift, and a shortcut is no press.
     assert presses_focus("spacebar") and presses_focus("KeypadEnter") and presses_focus(" ")
     assert not presses_focus("ctrl+enter") and not presses_focus("no such key")
     message = _item("Message", "field")
     assert key_waits("enter", message, []) and not key_waits("shift+enter", message, [])
-    assert key_waits("cmd+D", field, shown) and key_waits("cmd+shift+d", field, shown)
+
+
+@pytest.mark.parametrize("key", ["cmd+return", "ctrl+enter", "cmd+D", "cmd+shift+d"])
+def test_a_shortcut_that_sends_in_some_apps_counts_where_something_can_be_sent(key) -> None:
+    """Elsewhere it starts a line in an editor, or keeps a bookmark in a browser."""
+    text, send = replace(_item("Notes", "text area"), types=True), _item("Send")
+    for beside in ([send], [replace(send, presses=False)]):
+        assert key_waits(key, text, beside) and key_waits(key, None, beside)
+    assert key_waits(key, text, [], chat=True) and key_waits(key, _item("Message", "field"), [])
+    assert not key_waits(key, text, [_item("New"), _item("Delete"), _item("Undo Send")])
+
+
+def test_ctrl_and_return_count_as_return() -> None:
+    """In a form of a page both send it. With Shift or Option it breaks the line."""
+    name, pay = _item("Name", "field"), [_item("Pay now")]
+    for key, asks in (("return", True), ("ctrl+return", True), ("shift+return", False)):
+        assert key_waits(key, name, pay) is asks and not key_waits(key, name, [_item("New")])
+        assert not key_waits(key, _item("Search mail", "field"), pay)
 
 
 def test_every_language_says_what_commits_and_a_draft_is_none() -> None:

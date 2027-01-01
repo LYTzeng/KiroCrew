@@ -111,26 +111,31 @@ _CHAT_PROGRAMS: "frozenset[str]" = frozenset(
     "slack telegram telegram-desktop whatsapp discord teams ms-teams msteams signal signal-desktop "
     "wechat weixin qq line lark feishu dingtalk zoom element element-desktop".split()
 )
-#: Keys that send, close for good or end a session, whatever has the focus. In the words of
+#: Keys that close for good or end a session, whatever has the focus. In the words of
 #: ``keymap.parse_spec``, where the Mac's command key is ``ctrl`` too.
-_COMMITTING_KEYS = frozenset(
-    {
-        ("return", "ctrl"),
-        ("d", "ctrl", "shift"),
-        ("q", "ctrl"),
-        ("q", "ctrl", "shift"),
-        ("f4", "alt"),
-    }
+_COMMITTING_KEYS = frozenset({("q", "ctrl"), ("q", "ctrl", "shift"), ("f4", "alt")})
+#: The one that sends in some mail apps, and in a browser keeps a bookmark.
+_MAIL_KEY = ("d", ("ctrl", "shift"))
+#: The keys that send or delete in one app alone: in Outlook, in both of its programs on Windows
+#: and on a Mac, a mail in two more mail apps, a file in Explorer, and a file or the whole Trash in
+#: Finder.
+_OUTLOOK_KEYS = (("s", ("alt",)), ("d", ("ctrl",)), ("return", ("ctrl",)))
+_FINDER_KEYS = tuple(
+    ("backspace", held) for held in (("ctrl",), ("ctrl", "shift"), ("alt", "ctrl", "shift"))
 )
-#: The keys that send or delete in one program of Windows alone: in Outlook, in both of its
-#: programs, and a file in Explorer.
-_OUTLOOK_KEYS = (("s", ("alt",)), ("d", ("ctrl",)))
-_KEYS_OF = {"outlook": _OUTLOOK_KEYS, "olk": _OUTLOOK_KEYS, "explorer": (("d", ("ctrl",)),)}
+_KEYS_OF = {
+    "outlook": _OUTLOOK_KEYS,
+    "olk": _OUTLOOK_KEYS,
+    "com.microsoft.outlook": (("return", ("ctrl",)),),
+    "com.apple.mail": (_MAIL_KEY,),
+    "com.mimestream.mimestream": (_MAIL_KEY,),
+    "com.apple.finder": _FINDER_KEYS,
+    "explorer": (("d", ("ctrl",)),),
+}
 #: One name for the keys that do the same here, of those ``keymap`` tells apart.
 _KEY_NAMES = {
     "keypadenter": "return",
-    "delete": "backspace",
-    "forwarddelete": "backspace",
+    "forwarddelete": "delete",
     "spacebar": "space",
     "win": "ctrl",
 }
@@ -151,6 +156,8 @@ class Item:
     focused: bool = False
     #: Its whole name as the app gave it, for the checks here. Never told.
     name: str = ""
+    #: The app has it switched off.
+    off: bool = False
 
 
 def kind_of(role: str) -> str:
@@ -182,6 +189,7 @@ def of_window(window: Window) -> "list[Item]":
                     presses and row.enabled,
                     row.focused,
                     _name(row),
+                    not row.enabled,
                 )
             )
     return out
@@ -273,20 +281,26 @@ def return_waits(
     """Whether Return, or a line break in a text, can send what is in *field*. It does in a chat
     app and in a field for a message, never in a search field. In a text of several lines it
     breaks the line, unless a button beside it sends. In any other field it presses the window's
-    own button, so it is judged as a click on each that can be that one. *items* are those of the
-    window *title*, without the buttons of its toolbars that it can not press."""
+    own button, so it is judged as a click on each that can be that one. It presses none that is
+    switched off. *items* are those of the window *title*, without the buttons of its toolbars that
+    it can not press."""
     if looks_up(field):
         return False
-    if chat or (field is not None and field.types and _named_in(field, _MESSAGES)):
+    if _can_send(field, items, chat):
         return True
-    buttons = [one for one in items if one.kind == "button"]
-    if field is not None and field.kind == "text area":
-        # Also one that is switched off: the text, or an upload that ends, can switch it on.
-        return any(never.sends(one.name) for one in buttons)
-    return any(
+    return not (field is not None and field.kind == "text area") and any(
         waits_for_a_click(one, [other for other in items if other is not one], title)
-        for one in buttons
+        for one in items
+        if one.kind == "button" and not one.off
     )
+
+
+def _can_send(field: "Item | None", items: "Sequence[Item]", chat: bool) -> bool:
+    """Whether there is something to send: in a chat app, in a field for a message, or beside a
+    button that sends and is not switched off."""
+    message = field is not None and field.types and _named_in(field, _MESSAGES)
+    buttons = (one for one in items if one.kind == "button" and not one.off)
+    return chat or message or any(never.sends(one.name) for one in buttons)
 
 
 def _named_in(field: Item, terms: "Sequence[str]") -> bool:
@@ -298,21 +312,36 @@ def _named_in(field: Item, terms: "Sequence[str]") -> bool:
     )
 
 
-def _parts_of(key: str) -> "tuple[str, tuple[str, ...]]":
-    """The key itself, and what is held with it, as the drivers read *key*. ``("", ())`` for one
+def _read(key: str) -> "tuple[str, frozenset[str]]":
+    """The key itself, and what is held with it, as the drivers read *key*. ``("", ...)`` for one
     they refuse."""
     try:
         spec = keymap.parse_spec(key.strip() or "space")
     except KeyParseError:
-        return "", ()
-    held = {_KEY_NAMES.get(name, name) for name in spec.modifiers}
-    return _KEY_NAMES.get(spec.key, spec.key), tuple(sorted(held))
+        return "", frozenset()
+    return spec.key, spec.modifiers
+
+
+def _parts_of(key: str) -> "tuple[str, tuple[str, ...]]":
+    """The same, with one name for the keys that do the same here."""
+    last, held = _read(key)
+    return _KEY_NAMES.get(last, last), tuple(sorted({_KEY_NAMES.get(one, one) for one in held}))
+
+
+def _program(bundle_id: str) -> str:
+    return bundle_id.casefold().removesuffix(".exe")
 
 
 def commits_in_mail(bundle_id: str, key: str) -> bool:
-    """Whether *key* is one that sends or deletes in this app alone: a mail program, or Explorer."""
-    program = bundle_id.casefold().removesuffix(".exe")
-    return _parts_of(key) in _KEYS_OF.get(program, ())
+    """Whether *key* is one that sends or deletes in this app alone: a mail program, Explorer
+    or Finder."""
+    return _parts_of(key) in _KEYS_OF.get(_program(bundle_id), ())
+
+
+def has_logo_key(key: str) -> bool:
+    """Whether *key* is held with the logo key: a shortcut of the system, not of the app. A Mac has
+    no such key and takes it for its command key."""
+    return "win" in _read(key)[1]
 
 
 def presses_focus(key: str) -> bool:
@@ -338,23 +367,28 @@ def key_waits(
     title: str = "",
     *,
     chat: bool = False,
-    elsewhere: bool = False,
+    entry: bool = False,
 ) -> bool:
-    """Whether the press of *key* is one the person makes themselves. With *elsewhere* the focus is
-    on something that is not known."""
+    """Whether the press of *key* is one the person makes themselves. Without *focus* nobody knows
+    what it goes to, or it has no name. With *entry* it goes to an entry of a Mac's list."""
     last, held = _parts_of(key)
-    if (last, *held) in _COMMITTING_KEYS or (elsewhere and last in ("return", "space")):
+    if (last, *held) in _COMMITTING_KEYS:
         return True
-    if last == "return":  # with a key held that is no shortcut above, it breaks the line
-        return not held and return_waits(focus, items, title, chat=chat)
-    # In a field it takes back a letter, a word or a line, in a list it deletes the item.
-    return last == "backspace" and (focus is None or not focus.types)
+    if (last, held) == _MAIL_KEY:
+        return _can_send(focus, items, chat)
+    if last == "return":  # with another key held than Ctrl it breaks the line
+        return held in ((), ("ctrl",)) and return_waits(focus, items, title, chat=chat)
+    # Delete says what it does, but in a text it takes a letter, a word or a line. Backspace is a
+    # Mac's own key for it, and elsewhere goes back or does nothing.
+    in_text = focus is not None and (focus.types or focus.kind == "password field")
+    return (last == "delete" and not in_text) or (last == "backspace" and entry)
 
 
 __all__ = [
     "PRESSED",
     "Item",
     "commits_in_mail",
+    "has_logo_key",
     "is_chat",
     "is_space",
     "key_waits",

@@ -422,7 +422,8 @@ _OF_THINGS: tuple[tuple[str, str], ...] = (
     ),
     ("login, log in, sign in", "items, settings, window, page, details"),
     ("merge", "requests"),
-    ("push", "notifications"),
+    ("push", "notifications, benachrichtigungen, mitteilungen, уведомления"),
+    ("推送", "通知"),
     (
         "购买, 下单, 付款, 支付, 订阅, 捐赠, 转账, 登录, 登入, 注册, 充值, 提现, 投票, 报名",
         "记录, 历史, 方式, 时间, 日期, 状态, 选项, 次数, 明细",
@@ -451,6 +452,7 @@ _GIVEN = frozenset(
 #: Other whole names that have an act in them by their letters alone, or name a thing.
 _NO_ACTS: tuple[str, ...] = tuple(
     (
+        "notifications push, notificaciones push, notifiche push, notificações push, "
         "before sending, 发送前, 送信前, 보내기 전, 전송 전, 删除线, 文字删除线, 支付宝, 最近删除, 最近削除, "
         "最近削除した項目, 최근 삭제된 항목, 삭제된 항목, 게시물, 다음 게시물, 이전 게시물, 게시물 보기, 내보내기, "
         "पोस्टर, अनुमतियाँ, अनुमतियां, सभी का चयन हटाएँ, सभी का चयन हटाएं, चयन हटाएँ, चयन हटाएं, "
@@ -462,6 +464,24 @@ _NO_ACTS: tuple[str, ...] = tuple(
 #: characters that are no letters; above it (Chinese, Japanese, Korean, Hindi, Bengali)
 #: words run together or carry marks that are no letters, so a term is looked for anywhere.
 _WORDLESS_FROM = 0x0590
+#: What the place is called where deleted things go, apart from the acts above: what is dropped on a
+#: "Delete" is not deleted by that.
+_TRASHES = (
+    "trash, trash can, bin, recycle bin, rubbish bin, wastebasket, deleted items, deleted messages, "
+    "deleted mail, recently deleted, "
+    "废纸篓, 回收站, 垃圾桶, 资源回收筒, 資源回收筒, 已删除, 已删除邮件, 已删除的邮件, 已删除项目, 已删除的项目, "
+    "最近删除, 刪除的郵件, 已刪除的郵件, 最近刪除, "
+    "ゴミ箱, ごみ箱, 削除済みアイテム, 削除済みメール, 最近削除した項目, "
+    "휴지통, 지운 편지함, 삭제된 항목, 최근 삭제된 항목, "
+    "papelera, papelera de reciclaje, elementos eliminados, mensajes eliminados, "
+    "corbeille, éléments supprimés, messages supprimés, "
+    "papierkorb, gelöschte elemente, gelöschte objekte, gelöschte nachrichten, zuletzt gelöscht, "
+    "cestino, posta eliminata, elementi eliminati, eliminati di recente, "
+    "lixo, lixeira, itens excluídos, itens eliminados, "
+    "корзина, удаленные, удалённые, недавно удаленные, недавно удалённые, "
+    "çöp, çöp kutusu, geri dönüşüm kutusu, silinmiş öğeler, "
+    "ट्रैश, रद्दी, रीसायकल बिन, हटाए गए आइटम, ট্র্যাশ, রিসাইকেল বিন, মুছে ফেলা আইটেম"
+).split(", ")
 
 
 def _folded(text: str) -> str:
@@ -536,6 +556,9 @@ def _named(name: str) -> str:
     """*name* as the lists of whole names have it."""
     whole = _whole(name)
     return whole if runs_together(whole) else " ".join(_words(name))
+
+
+_TRASH = frozenset(map(_named, _TRASHES))
 
 
 def _things() -> "Iterable[str]":
@@ -676,6 +699,12 @@ def commits_first(name: str) -> bool:
 def sends(name: str) -> bool:
     """Whether a control called *name* sends off what is written beside it."""
     return commits(name) and _SENDING.named_in(name)
+
+
+def is_trash(name: str) -> bool:
+    """Whether *name* is that of the place where deleted things go, alone or with the number of what
+    is in it. "Trash pickup on Monday" only speaks of it, and a folder "bin" holds programs."""
+    return name.strip() != "bin" and _named(name.rstrip(" 0123456789()[],（）")) in _TRASH
 
 
 def only_answers(name: str) -> bool:

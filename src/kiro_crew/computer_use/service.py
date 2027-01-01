@@ -657,7 +657,7 @@ class ComputerUseService:
             # credential, and the tree under the refusal shows it.
             seen = None
             if now is not None:
-                seen = f"another {render.describe_record(replace(now, title='', described=False))}"
+                seen = f"another {render.describe_record(replace(now, title='', value=''))}"
             raise self._drifted(app, rec, seen, session_key=session_key) from None
 
     def _drifted(
@@ -993,7 +993,8 @@ class ComputerUseService:
         # Imported here: most calls need no rule, and it reads the whole window.
         from kiro_crew.computer_use import card_control, commit_rule
 
-        if commit_rule.may_go_to(self, app, point, snap):
+        end = req.end if isinstance(req, DragRequest) else None
+        if commit_rule.may_go_to(self, app, point, snap, end):
             return None
         return card_control.OTHER_CONTROL.format(app=app.name)
 

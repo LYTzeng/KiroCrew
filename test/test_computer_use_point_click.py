@@ -27,7 +27,9 @@ against the shipped fake, given a role set and a scripted hit test:
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -121,6 +123,7 @@ def _at(local: "tuple[float, float]") -> "tuple[float, float]":
 _ON_OPEN = _at((30.0, 115.0))
 _ON_ROW_ONLY = _at((300.0, 120.0))
 _ON_SYSTEM_OVER_RENAME = _at((231.0, 228.0))
+_ON_SYSTEM = _at((100.0, 210.0))
 _ON_TWIN = _at((710.0, 305.0))
 _ON_NOTHING = _at((800.0, 500.0))
 
@@ -1056,6 +1059,62 @@ def test_a_part_that_was_read_is_judged_by_the_text_it_has_now(
     assert len(point_backend.requests) == (label != "Delete"), out
 
 
+#: The name of a button, a text beside it, and whether the two tell of an act.
+BESIDE = [
+    ("Preview", "See how it looks before you send it.", False),
+    ("Help", "How to delete your account", False),
+    ("Attach", "Add files to the message that you send", False),
+    ("Actions", "Delete", True),
+    ("Actions", "Delete all messages of this chat", True),
+    ("Send", "See how it looks before you send it.", True),
+    ("\u27a4", "Click here to send it", True),
+    ("X", "Click here to delete it", True),
+]
+
+
+@pytest.mark.parametrize(("name", "beside", "asks"), BESIDE)
+def test_what_only_explains_a_button_there_beside_its_name_tells_of_no_act(
+    point_backend: _PointBackend, name: str, beside: str, asks: bool
+) -> None:
+    point_backend.hits[_ON_OPEN] = _hit(_OPEN, title=name, texts=(beside, name))
+    _get_state()
+    call = {"app": FAKE_FILES_APP.name, "x": _ON_OPEN[0], "y": _ON_OPEN[1]}
+    assert commit_rule.commits(_SESSION, TOOL_CLICK, call) is asks
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        {"enabled": False},
+        {"enabled": True, "extra_denied_apps": [FAKE_FILES_APP.name]},
+        {"enabled": True, "allowed_apps": ["Another app"]},
+    ],
+    ids=["switched off", "app blocked", "app not listed"],
+)
+def test_a_window_that_may_not_be_read_is_not_looked_at_for_a_card(
+    point_backend: _PointBackend, keystone: Path, saved: "dict[str, Any]"
+) -> None:
+    """The last reading alone tells then, and the call is refused when it comes."""
+    delete = replace(_RENAME, title="Delete")
+    point_backend.stage_tree(FAKE_FILES_APP.key, replace(_TREE, children=(_ROW, delete)))
+    point_backend.hits[_ON_OPEN] = _hit(_OPEN, title="Delete")
+    _get_state()
+
+    drag = {"app": FAKE_FILES_APP.name, **_DRAG}
+
+    def asks(at: "tuple[float, float]") -> bool:
+        call = {"app": FAKE_FILES_APP.name, "x": at[0], "y": at[1]}
+        return commit_rule.commits(_SESSION, TOOL_CLICK, call)
+
+    assert asks(_ON_OPEN) and commit_rule.commits(_SESSION, TOOL_DRAG, drag) and point_backend.asked
+    point_backend.asked.clear()
+    keystone.write_text(json.dumps(saved), encoding="utf-8")
+    assert not asks(_ON_OPEN) and asks(_ON_SYSTEM_OVER_RENAME)
+    assert not commit_rule.commits(_SESSION, TOOL_DRAG, drag)
+    assert _click_at(_ON_OPEN).startswith(ERROR_PREFIX)
+    assert not point_backend.asked and not point_backend.requests
+
+
 @pytest.mark.parametrize("role", ["AXGroup", "AXCell"])
 @pytest.mark.parametrize("presses", ["", "no name", "title", "description"])
 @pytest.mark.parametrize(
@@ -1148,6 +1207,24 @@ def test_what_the_last_look_would_stop_shows_a_card_from_the_start(
     allowed = None if asks else commit_rule.judged(_SESSION, tool, call)
     out = cu_tools.dispatch_tool(tool, call, session_key=_SESSION, allowed=allowed)
     assert not out.startswith(ERROR_PREFIX), out
+
+
+@pytest.mark.parametrize(
+    ("now", "goes"), [("System", True), ("Trash", False), ("Trash pickup on Monday", True)]
+)
+def test_where_a_drag_ends_is_looked_at_right_before_it_too(
+    point_backend: _PointBackend, now: str, goes: bool
+) -> None:
+    """The list can have moved on since it was read."""
+    _get_state()
+    drag = {**_DRAG, "to_x": _ON_SYSTEM[0], "to_y": _ON_SYSTEM[1], "app": FAKE_FILES_APP.name}
+    assert not commit_rule.commits(_SESSION, TOOL_DRAG, drag)
+    let_through = commit_rule.judged(_SESSION, TOOL_DRAG, drag)
+    point_backend.hits[_ON_SYSTEM] = _hit(_SYSTEM, title=now)
+    assert commit_rule.commits(_SESSION, TOOL_DRAG, drag) is not goes
+    out = cu_tools.dispatch_tool(TOOL_DRAG, drag, session_key=_SESSION, allowed=let_through)
+    assert out.startswith(ERROR_PREFIX) is not goes, out
+    assert ("drag" in [name for name, _ in point_backend.calls]) is goes
 
 
 #: A button named by its description alone, as an icon is, and a part of a page named by a text in it.
