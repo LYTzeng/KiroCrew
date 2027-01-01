@@ -82,6 +82,26 @@ class FakeStreamableHttpServer:
         self.hold_events_list: Optional[asyncio.Event] = None
         #: Added to each event's ``data`` beside its arguments: text only the server wrote.
         self.event_data: dict[str, Any] = {}
+        #: The params and ``Mcp-Name`` header of every ``events/poll`` request.
+        self.poll_requests: list[dict[str, Any]] = []
+        self.poll_names: list[str] = []
+        #: ``nextPollMs`` in each poll answer; None leaves it out.
+        self.poll_next_ms: Optional[Any] = None
+        #: The most events one poll answer carries; past it the answer says ``hasMore``.
+        self.poll_page_size = 100
+        #: Events before this index are gone: a cursor before it is answered from here on
+        #: with ``truncated: true``.
+        self.poll_dropped_before = 0
+        #: JSON-RPC errors the next polls are answered with, first one first.
+        self.poll_errors: list[dict[str, Any]] = []
+        #: Refuse a poll whose cursor is in this set (an expired cursor).
+        self.poll_refused_cursors: set[str] = set()
+        #: An event each ``events/poll`` answer waits for (the test sets it).
+        self.hold_poll: Optional[asyncio.Event] = None
+        #: Per ``json.dumps(arguments)``, an event that poll's answer waits for.
+        self.hold_poll_args: dict[str, asyncio.Event] = {}
+        #: Answer every ``events/poll`` with this HTTP status (0: answer it).
+        self.poll_http_status = 0
         self.sessions: dict[str, _Session] = {}
         self.ended: set[str] = set()
         #: Every JSON-RPC method seen, in order (``"DELETE"`` for a session end).
@@ -305,6 +325,60 @@ class FakeStreamableHttpServer:
             session.event_streams.pop(msg["id"], None)
         return resp
 
+    async def _event_poll(self, request: web.Request, msg: dict[str, Any]) -> web.Response:
+        """One ``events/poll`` page of the log for (name, arguments), from its cursor
+        (``c.<index>``: the next index to read; ``null`` starts from now)."""
+        params = msg.get("params") or {}
+        self.poll_requests.append(params)
+        self.poll_names.append(request.headers.get("Mcp-Name", ""))
+        if self.poll_http_status:
+            return web.Response(status=self.poll_http_status)
+        if self.hold_poll is not None:
+            await self.hold_poll.wait()
+        name, args = params.get("name"), params.get("arguments") or {}
+        gate = self.hold_poll_args.get(json.dumps(args))
+        if gate is not None:
+            await gate.wait()
+        cursor = params.get("cursor")
+        if self.poll_errors:
+            error = self.poll_errors.pop(0)
+            return web.json_response({"jsonrpc": "2.0", "id": msg["id"], "error": error})
+        if not any(t["name"] == name for t in self.event_types):
+            error = {"code": -32602, "message": "NotFound"}
+            return web.json_response({"jsonrpc": "2.0", "id": msg["id"], "error": error})
+        if isinstance(cursor, str) and cursor in self.poll_refused_cursors:
+            error = {"code": -32602, "message": "cursor expired", "data": {"reason": "cursor"}}
+            return web.json_response({"jsonrpc": "2.0", "id": msg["id"], "error": error})
+        truncated = False
+        if isinstance(cursor, str) and cursor.startswith("c."):
+            start = int(cursor[2:])
+            if start < self.poll_dropped_before:
+                start, truncated = self.poll_dropped_before, True
+        else:
+            start = len(self.event_log)
+        indexes = [
+            i for i in range(start, len(self.event_log)) if self.event_log[i][:2] == (name, args)
+        ]
+        page, more = indexes[: self.poll_page_size], indexes[self.poll_page_size :]
+        end = page[-1] + 1 if page else len(self.event_log)
+        events = [self._event_frame(i)["params"] for i in page]
+        result: dict[str, Any] = {
+            "resultType": "complete",
+            "events": events,
+            "cursor": f"c.{end}",
+            "hasMore": bool(more),
+            "truncated": truncated,
+        }
+        if self.poll_next_ms is not None:
+            result["nextPollMs"] = self.poll_next_ms
+        return self._answer(msg, result)
+
+    def log_event(self, name: str, arguments: dict[str, Any], event_id: str = "") -> str:
+        """Log one event for polls only (no stream is sent it); its id."""
+        event_id = event_id or f"ev-{len(self.event_log)}"
+        self.event_log.append((name, arguments, event_id))
+        return event_id
+
     # -- handlers ------------------------------------------------------------
 
     def _close_streams(self, sid: str) -> None:
@@ -379,6 +453,8 @@ class FakeStreamableHttpServer:
             if self.hold_events_list is not None:
                 await self.hold_events_list.wait()
             return self._answer(msg, {"resultType": "complete", "events": self.event_types})
+        if self.events_capable and method == "events/poll":
+            return await self._event_poll(request, msg)
         if self.events_capable and method == "events/stream":
             if self.forbid_streams:
                 self.stream_requests.append(msg.get("params") or {})
